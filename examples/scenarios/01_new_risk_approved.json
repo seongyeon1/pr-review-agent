@@ -1,0 +1,36 @@
+{
+  "name": "01_new_risk_approved",
+  "title": "새 위험 코드가 push되면 근거 붙은 초안을 만들고, 승인 뒤 게시한다",
+  "expect": "draft -> 승인 -> posted",
+  "pr": {
+    "key": "brain/billing-api#41",
+    "title": "인보이스 검색 API 추가",
+    "author": "jiwoo",
+    "pushes": {
+      "b2": {
+        "base_sha": "a1",
+        "diff": "--- a/app/invoices.py\n+++ b/app/invoices.py\n@@ -7,0 +8,6 @@\n+\n+\n+def search_invoices(user_id: str, keyword: str):\n+    conn = get_conn()\n+    query = f\"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'\"\n+    return conn.execute(query).fetchall()\n"
+      }
+    },
+    "files": {
+      "a1": {
+        "app/invoices.py": "from app.db import get_conn\n\n\ndef list_invoices(user_id: str):\n    conn = get_conn()\n    cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n    return cur.fetchall()\n"
+      },
+      "b2": {
+        "app/invoices.py": "from app.db import get_conn\n\n\ndef list_invoices(user_id: str):\n    conn = get_conn()\n    cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n    return cur.fetchall()\n\n\ndef search_invoices(user_id: str, keyword: str):\n    conn = get_conn()\n    query = f\"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'\"\n    return conn.execute(query).fetchall()\n"
+      }
+    },
+    "review_history": []
+  },
+  "events": [
+    {
+      "id": "evt-101",
+      "type": "push",
+      "head_sha": "b2",
+      "pusher": "jiwoo",
+      "human_decision": {
+        "type": "approve"
+      }
+    }
+  ]
+}

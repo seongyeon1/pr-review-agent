@@ -1,0 +1,89 @@
+from pathlib import Path
+
+from pr_review_agent.runner import run_scenario
+from scripted_model import ScriptedChatModel, call, say
+
+SC = Path(__file__).resolve().parent.parent / "examples" / "scenarios"
+PROFILES = SC.parent / "profiles"
+
+SQL_COMMENT = {"path": "app/invoices.py", "line": 12, "severity": "security",
+               "body": "keyword와 user_id를 문자열로 이어 붙여 SQL 인젝션 위험이 있어요."}
+
+
+def test_new_risk_is_drafted_and_posted_after_approval(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", call("get_review_history"), call("get_pr_diff", head_sha="b2")),
+        say("", call("save_review_draft", summary="SQL 인젝션", comments=[SQL_COMMENT],
+                     evidence=["app/invoices.py:12 @b2"])),
+        say("", call("post_review", draft_id="d1")),
+        say("승인받아 게시했어요."),
+    ])
+    res = run_scenario(SC / "01_new_risk_approved.json", out_dir=tmp_path, model=model)
+    d = res["decisions"][0]
+    assert d["action"] == "draft" and d["draft_id"] == "d1"
+    assert len(res["outbox"]) == 1
+    assert res["outbox"][0]["comments"][0]["path"] == "app/invoices.py"
+    assert Path(res["record_path"]).exists()
+
+
+def test_rejected_draft_is_not_posted(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", call("get_pr_diff", head_sha="e5")),
+        say("", call("save_review_draft", summary="결제 실패를 삼킴",
+                     comments=[{"path": "app/payments.py", "line": 7, "severity": "bug", "body": "예외를 삼키고 결제 완료 처리"}],
+                     evidence=["app/payments.py:7 @e5"])),
+        say("", call("post_review", draft_id="d1")),
+        say("거절되어 게시하지 않았어요."),
+        # 두 번째 이벤트: 거절된 초안을 보고 침묵
+        say("", call("get_review_history"), call("get_pr_diff", head_sha="e6")),
+        say("", call("stay_silent", reason="문서만 바뀌었고, 결제 예외 지적은 사용자가 거절함",
+                     evidence=["diff: docs/payments.md 만 변경", "my_drafts.d1: rejected"])),
+        say("보류했어요."),
+    ])
+    res = run_scenario(SC / "04_rejected_then_remembered.json", out_dir=tmp_path, model=model)
+    assert res["outbox"] == []
+    first, second = res["decisions"]
+    assert first["action"] == "draft"
+    assert second["action"] == "silent"
+    import json
+    rec = json.loads(Path(res["record_path"]).read_text(encoding="utf-8"))
+    assert rec["final_state"]["prs"]["brain/billing-api#43"]["drafts"]["d1"]["status"] == "rejected"
+    assert rec["events"][0]["human"]["decision"] == "reject"
+
+
+def test_fixed_push_retracts_pending_draft(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", call("get_review_history"), call("get_pr_diff", head_sha="g7")),
+        say("", call("retract_draft", draft_id="d1", reason="verify_exp 옵션이 빠져 만료 검사 복구",
+                     evidence=["app/auth.py:7 @g7"])),
+        say("초안을 거뒀어요."),
+    ])
+    res = run_scenario(SC / "05_fixed_push_retracts_draft.json", out_dir=tmp_path, model=model)
+    assert res["decisions"][0]["action"] == "retract"
+    assert res["outbox"] == []
+
+
+def test_duplicate_delivery_never_calls_model(tmp_path):
+    model = ScriptedChatModel(script=[])
+    res = run_scenario(SC / "07_duplicate_delivery_silent.json", out_dir=tmp_path, model=model)
+    assert [d["action"] for d in res["decisions"]] == ["silent", "silent"]
+    assert all(d.get("by") == "gate" for d in res["decisions"])
+    assert model.calls == 0
+
+
+def test_only_one_decision_per_event(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", call("stay_silent", reason="포맷만 변경", evidence=["diff: 줄바꿈만"])),
+        say("", call("save_review_draft", summary="잘못된 두 번째 결정", comments=[], evidence=[])),
+        say("끝"),
+    ])
+    res = run_scenario(SC / "02_format_only_silent.json", out_dir=tmp_path, model=model)
+    assert res["decisions"][0]["action"] == "silent"
+
+
+def test_profile_changes_prompt(tmp_path):
+    from pr_review_agent.profile import load_profile
+    a = load_profile(PROFILES / "bugs_security.json").describe()
+    b = load_profile(PROFILES / "include_style.json").describe()
+    assert "스타일 문제는 지적하지 않는다" in a
+    assert "스타일 문제도 지적한다" in b

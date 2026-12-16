@@ -1,0 +1,38 @@
+{
+  "name": "07_duplicate_delivery_silent",
+  "title": "같은 webhook이 다시 오거나 이미 처리한 커밋이면 LLM을 부르지 않고 침묵한다",
+  "expect": "silent (gate) x2",
+  "pr": {
+    "key": "brain/billing-api#41",
+    "title": "인보이스 검색 API 추가",
+    "author": "jiwoo",
+    "pushes": {},
+    "files": {},
+    "review_history": []
+  },
+  "initial_state": {
+    "prs": {
+      "brain/billing-api#41": {
+        "last_head_sha": "b2",
+        "processed_events": [
+          "evt-101"
+        ],
+        "drafts": {}
+      }
+    }
+  },
+  "events": [
+    {
+      "id": "evt-101",
+      "type": "push",
+      "head_sha": "b2",
+      "pusher": "jiwoo"
+    },
+    {
+      "id": "evt-701",
+      "type": "push",
+      "head_sha": "b2",
+      "pusher": "jiwoo"
+    }
+  ]
+}

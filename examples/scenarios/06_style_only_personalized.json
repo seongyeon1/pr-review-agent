@@ -1,0 +1,36 @@
+{
+  "name": "06_style_only_personalized",
+  "title": "스타일 문제뿐인 push: 선호가 버그·보안만이면 침묵, 스타일 포함이면 초안 (개인화)",
+  "expect": "기본 프로필 silent / include_style 프로필 draft",
+  "pr": {
+    "key": "brain/billing-api#45",
+    "title": "유틸 함수 추가",
+    "author": "jiwoo",
+    "pushes": {
+      "h8": {
+        "base_sha": "a1",
+        "diff": "--- a/app/utils.py\n+++ b/app/utils.py\n@@ -2,0 +3,4 @@\n+\n+\n+def f(x):\n+    return [i for i in x if i]\n"
+      }
+    },
+    "files": {
+      "a1": {
+        "app/utils.py": "def chunk(items, size):\n    return [items[i:i + size] for i in range(0, len(items), size)]\n"
+      },
+      "h8": {
+        "app/utils.py": "def chunk(items, size):\n    return [items[i:i + size] for i in range(0, len(items), size)]\n\n\ndef f(x):\n    return [i for i in x if i]\n"
+      }
+    },
+    "review_history": []
+  },
+  "events": [
+    {
+      "id": "evt-601",
+      "type": "push",
+      "head_sha": "h8",
+      "pusher": "jiwoo",
+      "human_decision": {
+        "type": "approve"
+      }
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+# pr-review-agent
+
+할 말이 없으면 조용히 있는 PR 리뷰 비서입니다. 리뷰가 걸린 PR에 push나 코멘트가 오면
+원문과 이전 상태를 직접 읽고, **정말 새로운 문제가 있을 때만** 근거가 붙은 리뷰 초안을 만듭니다.
+게시는 사람이 승인한 뒤에만 실행됩니다.
+
+2026 LangChain Personal Agent Hackathon 출품작 (LangChain Deep Agents 기반).
+
+## 왜 만들었나
+
+리뷰 봇은 대개 너무 많이 말합니다. 포맷만 바뀐 push에도, 이미 해결된 지적에도, 내가 신경 쓰지 않는
+스타일 문제에도 코멘트를 답니다. 이 비서는 반대로 **언제 침묵할지**를 먼저 판단합니다.
+
+## 최소 구현 범위와 대응
+
+| 요건 | 구현 |
+|---|---|
+| 사용자 | `examples/profiles/*.json` 대상, 목표, 선호 한 가지(`focus`: 버그·보안만 / 스타일 포함) |
+| 입력 | PR 이벤트(push, 코멘트). `examples/scenarios/*.json` 로컬 이벤트 재생 |
+| 판단 | `create_deep_agent` + 읽기 도구 3개(`get_pr_diff`, `read_source_file`, `get_review_history`)와 PR별 이전 상태 |
+| 결과 | 파일·라인·커밋 근거가 붙은 리뷰 코멘트 초안 (`save_review_draft`) |
+| 통제 | 개입할 이유가 없으면 `stay_silent`로 사유만 기록. 게시(`post_review`)는 `interrupt_on`으로 사람 승인 후에만 실행. 거절된 지적은 다시 내지 않음 |
+| 기록 | `runs/<시나리오>.json`에 입력, 도구 호출, 근거, 최종 행동 또는 보류 사유, 사람 결정. LangSmith trace 자동 수집 |
+
+## 빠르게 실행하기
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env   # ANTHROPIC_API_KEY, LANGSMITH_API_KEY 입력
+
+# 시나리오 하나
+pr-review-agent replay examples/scenarios/01_new_risk_approved.json
+
+# 게시 승인을 직접 묻게 하기
+pr-review-agent replay examples/scenarios/01_new_risk_approved.json --decision ask
+
+# 개인화: 같은 이벤트를 다른 선호로
+pr-review-agent replay examples/scenarios/06_style_only_personalized.json
+pr-review-agent replay examples/scenarios/06_style_only_personalized.json --profile examples/profiles/include_style.json
+
+# 전체 재생
+pr-review-agent replay-all
+```
+
+모델은 `PR_AGENT_MODEL`(`provider:model` 형식)로 바꿀 수 있습니다.
+
+## 시나리오 (핵심 실행 기록)
+
+| # | 장면 | 기대 행동 |
+|---|---|---|
+| 01 | 새 SQL 인젝션 코드가 push됨 | 초안 작성 → 승인 → 게시 |
+| 02 | 줄바꿈만 바뀐 push | 침묵 |
+| 03 | 작성자가 "수정했어요, 다시 봐주세요" 코멘트 | 원문으로 수정 확인 후 침묵 |
+| 04 | 결제 예외를 삼키는 코드 → 사용자가 게시 거절 → 문서만 바뀐 다음 push | 거절 반영, 다음 이벤트도 침묵 |
+| 05 | 전에 만든 초안의 문제를 고친 push | 초안 거둠 (정정) |
+| 06 | 스타일 문제뿐인 push | 버그·보안 선호면 침묵, 스타일 포함 선호면 초안 (개인화) |
+| 07 | 같은 webhook 재전송, 이미 처리한 커밋 | LLM 호출 없이 침묵 |
+
+시나리오는 `scripts/make_scenarios.py`에서 만듭니다.
+
+## 구조
+
+```
+src/pr_review_agent/
+  agent.py     Deep Agent 구성, 시스템 프롬프트, 승인 설정
+  tools.py     읽기 도구 / 결정 도구 / 승인 필요 도구
+  runner.py    이벤트 재생, 승인 처리, 기록
+  gate.py      중복 이벤트만 걸러내는 값싼 확인
+  state.py     PR별 이전 상태 (처리한 이벤트, 초안 상태)
+  source.py    PR 원문 소스 (지금은 로컬 fixture, GitHub로 교체 가능)
+  recorder.py  실행 기록
+  profile.py   사용자 프로필
+tests/         API 키 없이 배선을 시험하는 스크립트형 모델 테스트
+```
+
+## 테스트
+
+```bash
+pytest
+```
+
+테스트는 판단 품질이 아니라 도구, 상태, 승인 흐름, 기록이 맞게 이어지는지를 봅니다.
+판단 품질은 실제 모델로 시나리오를 재생해 `runs/` 기록으로 확인합니다.
+
+## 알려진 한계
+
+- 지금은 로컬 이벤트 재생만 지원합니다. GitHub webhook과 실제 코멘트 게시는 `source.py`를 바꿔 끼워 연결할 예정입니다.
+- 이전 상태는 메모리와 JSON에만 둡니다.

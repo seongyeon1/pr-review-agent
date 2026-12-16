@@ -1,0 +1,33 @@
+{
+  "name": "02_format_only_silent",
+  "title": "동작이 바뀌지 않는 포맷 변경뿐이면 조용히 있는다",
+  "expect": "silent",
+  "pr": {
+    "key": "brain/billing-api#42",
+    "title": "코드 포맷 정리",
+    "author": "jiwoo",
+    "pushes": {
+      "c3": {
+        "base_sha": "a1",
+        "diff": "--- a/app/invoices.py\n+++ b/app/invoices.py\n@@ -6,2 +6,5 @@\n-    cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n+    cur = conn.execute(\n+        \"SELECT id, amount FROM invoices WHERE user_id = ?\",\n+        (user_id,),\n+    )\n     return cur.fetchall()\n"
+      }
+    },
+    "files": {
+      "a1": {
+        "app/invoices.py": "from app.db import get_conn\n\n\ndef list_invoices(user_id: str):\n    conn = get_conn()\n    cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n    return cur.fetchall()\n"
+      },
+      "c3": {
+        "app/invoices.py": "from app.db import get_conn\n\n\ndef list_invoices(user_id: str):\n    conn = get_conn()\n    cur = conn.execute(\n        \"SELECT id, amount FROM invoices WHERE user_id = ?\",\n        (user_id,),\n    )\n    return cur.fetchall()\n"
+      }
+    },
+    "review_history": []
+  },
+  "events": [
+    {
+      "id": "evt-201",
+      "type": "push",
+      "head_sha": "c3",
+      "pusher": "jiwoo"
+    }
+  ]
+}
