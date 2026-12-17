@@ -44,6 +44,7 @@ pr-review-agent replay-all
 ```
 
 모델은 `PR_AGENT_MODEL`(`provider:model` 형식)로 바꿀 수 있습니다.
+Upstage Solar는 `pip install -e ".[dev,upstage]"` 후 `PR_AGENT_MODEL=upstage:solar-pro-4`와 `UPSTAGE_API_KEY`를 설정합니다.
 
 ## 시나리오 (핵심 실행 기록)
 
