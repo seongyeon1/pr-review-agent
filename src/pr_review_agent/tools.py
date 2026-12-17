@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from langchain_core.tools import BaseTool, tool
@@ -25,6 +26,26 @@ class ReviewComment(BaseModel):
     body: str = Field(description="리뷰 코멘트 본문. 왜 문제인지와 고치는 방법을 짧게.")
 
 
+def number_diff(diff: str) -> str:
+    """unified diff의 각 줄 앞에 새 코드 기준 라인 번호를 붙인다. 삭제된 줄은 번호를 비운다."""
+    out = []
+    old_left = new_left = new_line = 0
+    for line in diff.splitlines():
+        if old_left <= 0 and new_left <= 0:
+            if m := re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line):
+                old_left, new_line, new_left = int(m[1] or 1), int(m[2]), int(m[3] or 1)
+            out.append(line)
+        elif line.startswith(("-", "\\")):
+            old_left -= line.startswith("-")
+            out.append(f"{'':5} {line}")
+        else:
+            out.append(f"{new_line:5d} {line}")
+            new_line += 1
+            new_left -= 1
+            old_left -= not line.startswith("+")
+    return "\n".join(out)
+
+
 def make_tools(ctx: EventContext) -> list[BaseTool]:
     def _log(name: str, args: dict, result):
         ctx.recorder.tool_call(name, args, result)
@@ -38,8 +59,8 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
     # ---------------- 읽기 도구 ----------------
     @tool
     def get_pr_diff(head_sha: str) -> str:
-        """이번 push(head_sha)에서 바뀐 내용을 unified diff로 돌려준다."""
-        return _log("get_pr_diff", {"head_sha": head_sha}, ctx.source.diff(head_sha))
+        """이번 push(head_sha)에서 바뀐 내용을 unified diff로 돌려준다. 줄 앞의 숫자는 새 코드 기준 라인 번호다."""
+        return _log("get_pr_diff", {"head_sha": head_sha}, number_diff(ctx.source.diff(head_sha)))
 
     @tool
     def read_source_file(path: str, sha: str) -> str:
@@ -111,7 +132,7 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
     def post_review(draft_id: str) -> str:
         """저장한 초안을 PR에 게시한다. 사람 승인 뒤에만 실제로 실행된다."""
         draft = ctx.state.get_draft(ctx.pr_key, draft_id)
-        if draft is None or draft["status"] != "pending":
+        if not ctx.can_post(draft_id):
             return _log("post_review", {"draft_id": draft_id}, f"{draft_id} 는 게시할 수 없는 상태입니다")
         ref = ctx.source.post_review({"pr": ctx.pr_key, "draft_id": draft_id, **draft})
         ctx.state.set_draft_status(ctx.pr_key, draft_id, "posted", f"approved, {ref}")

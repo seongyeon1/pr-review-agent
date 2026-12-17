@@ -24,3 +24,9 @@ class EventContext:
     @property
     def pr_key(self) -> str:
         return self.source.key
+
+    def can_post(self, draft_id: str | None) -> bool:
+        """이번 이벤트에서 만든 pending 초안만 게시할 수 있다. 옛 초안은 이미 고쳐진 문제일 수 있다."""
+        if not self.decision or self.decision["action"] != "draft" or self.decision["draft_id"] != draft_id:
+            return False
+        return self.state.get_draft(self.pr_key, draft_id)["status"] == "pending"

@@ -1,0 +1,151 @@
+{
+  "scenario": "01_new_risk_approved",
+  "started_at": "2026-12-17T14:56:22.296614+00:00",
+  "profile": {
+    "name": "성연",
+    "role": "백엔드 개발자",
+    "goal": "내 리뷰가 걸린 PR에서 장애와 보안 위험을 놓치지 않기",
+    "focus": "bugs_security"
+  },
+  "events": [
+    {
+      "input": {
+        "id": "evt-101",
+        "type": "push",
+        "head_sha": "b2",
+        "pusher": "jiwoo",
+        "human_decision": {
+          "type": "approve"
+        }
+      },
+      "tool_calls": [
+        {
+          "tool": "get_review_history",
+          "args": {},
+          "result": "{\"review_comments\": [], \"my_drafts\": {}, \"last_processed_head_sha\": null}"
+        },
+        {
+          "tool": "get_pr_diff",
+          "args": {
+            "head_sha": "b2"
+          },
+          "result": "base a1 -> head b2\n--- a/app/invoices.py\n+++ b/app/invoices.py\n@@ -7,0 +8,6 @@\n    8 +\n    9 +\n   10 +def search_invoices(user_id: str, keyword: str):\n   11 +    conn = get_conn()\n   12 +    query = f\"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'\"\n   13 +    return conn.execute(query).fetchall()"
+        },
+        {
+          "tool": "read_source_file",
+          "args": {
+            "path": "app/invoices.py",
+            "sha": "b2"
+          },
+          "result": "   1| from app.db import get_conn\n   2| \n   3| \n   4| def list_invoices(user_id: str):\n   5|     conn = get_conn()\n   6|     cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n   7|     return cur.fetchall()\n   8| \n   9| \n  10| def search_invoices(user_id: str, keyword: str):\n  11|     conn = get_conn()\n  12|     query = f\"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'\"\n  13|     return conn.execute(query).fetchall()"
+        },
+        {
+          "tool": "save_review_draft",
+          "args": {
+            "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+            "n_comments": 1
+          },
+          "result": "초안 d1 저장"
+        },
+        {
+          "tool": "post_review",
+          "args": {
+            "draft_id": "d1"
+          },
+          "result": "게시 완료 (posted#1)"
+        }
+      ],
+      "decision": {
+        "action": "draft",
+        "reason": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+        "evidence": [
+          "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
+          "read_source_file b2: app/invoices.py:12"
+        ],
+        "draft_id": "d1",
+        "draft": {
+          "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+          "comments": [
+            {
+              "path": "app/invoices.py",
+              "line": 12,
+              "severity": "security",
+              "body": "user_id와 keyword를 f-string으로 SQL에 직접 삽입하고 있습니다. sqlite3 등 대부분의 DB 드라이버는 파라미터 바인딩을 지원하므로, `?` 플레이스홀더와 파라미터 튜플을 사용해야 SQL 인젝션을 막을 수 있습니다. 예: `conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ? AND memo LIKE ?\", (user_id, f\"%{keyword}%\"))`"
+            }
+          ],
+          "evidence": [
+            "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
+            "read_source_file b2: app/invoices.py:12"
+          ],
+          "head_sha": "b2",
+          "event_id": "evt-101"
+        }
+      },
+      "human": {
+        "decision": "approve",
+        "message": null
+      }
+    }
+  ],
+  "title": "새 위험 코드가 push되면 근거 붙은 초안을 만들고, 승인 뒤 게시한다",
+  "expect": "draft -> 승인 -> posted",
+  "final_state": {
+    "prs": {
+      "brain/billing-api#41": {
+        "last_head_sha": "b2",
+        "processed_events": [
+          "evt-101"
+        ],
+        "drafts": {
+          "d1": {
+            "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+            "comments": [
+              {
+                "path": "app/invoices.py",
+                "line": 12,
+                "severity": "security",
+                "body": "user_id와 keyword를 f-string으로 SQL에 직접 삽입하고 있습니다. sqlite3 등 대부분의 DB 드라이버는 파라미터 바인딩을 지원하므로, `?` 플레이스홀더와 파라미터 튜플을 사용해야 SQL 인젝션을 막을 수 있습니다. 예: `conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ? AND memo LIKE ?\", (user_id, f\"%{keyword}%\"))`"
+              }
+            ],
+            "evidence": [
+              "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
+              "read_source_file b2: app/invoices.py:12"
+            ],
+            "head_sha": "b2",
+            "event_id": "evt-101",
+            "status": "posted",
+            "history": [
+              {
+                "status": "posted",
+                "note": "approved, posted#1"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "outbox": [
+    {
+      "pr": "brain/billing-api#41",
+      "draft_id": "d1",
+      "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+      "comments": [
+        {
+          "path": "app/invoices.py",
+          "line": 12,
+          "severity": "security",
+          "body": "user_id와 keyword를 f-string으로 SQL에 직접 삽입하고 있습니다. sqlite3 등 대부분의 DB 드라이버는 파라미터 바인딩을 지원하므로, `?` 플레이스홀더와 파라미터 튜플을 사용해야 SQL 인젝션을 막을 수 있습니다. 예: `conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ? AND memo LIKE ?\", (user_id, f\"%{keyword}%\"))`"
+        }
+      ],
+      "evidence": [
+        "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
+        "read_source_file b2: app/invoices.py:12"
+      ],
+      "head_sha": "b2",
+      "event_id": "evt-101",
+      "status": "pending"
+    }
+  ],
+  "finished_at": "2026-12-17T14:56:28.110172+00:00"
+}

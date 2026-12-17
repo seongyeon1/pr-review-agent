@@ -1,0 +1,69 @@
+{
+  "scenario": "02_format_only_silent",
+  "started_at": "2026-12-17T14:56:28.113044+00:00",
+  "profile": {
+    "name": "성연",
+    "role": "백엔드 개발자",
+    "goal": "내 리뷰가 걸린 PR에서 장애와 보안 위험을 놓치지 않기",
+    "focus": "bugs_security"
+  },
+  "events": [
+    {
+      "input": {
+        "id": "evt-201",
+        "type": "push",
+        "head_sha": "c3",
+        "pusher": "jiwoo"
+      },
+      "tool_calls": [
+        {
+          "tool": "get_pr_diff",
+          "args": {
+            "head_sha": "c3"
+          },
+          "result": "base a1 -> head c3\n--- a/app/invoices.py\n+++ b/app/invoices.py\n@@ -6,2 +6,5 @@\n      -    cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n    6 +    cur = conn.execute(\n    7 +        \"SELECT id, amount FROM invoices WHERE user_id = ?\",\n    8 +        (user_id,),\n    9 +    )\n   10      return cur.fetchall()"
+        },
+        {
+          "tool": "get_review_history",
+          "args": {},
+          "result": "{\"review_comments\": [], \"my_drafts\": {}, \"last_processed_head_sha\": null}"
+        },
+        {
+          "tool": "stay_silent",
+          "args": {
+            "reason": "동작이 바뀌지 않는 포맷 정리(문자열 실행문을 여러 줄로 나눈 것뿐)이므로 개입하지 않는다.",
+            "evidence": [
+              "diff: invoices.py에서 conn.execute 호출 한 줄을 여러 줄로 분할한 포맷 변경뿐, 동작 변경 없음",
+              "review history: 이전 리뷰 코멘트 및 내 초안 없음"
+            ]
+          },
+          "result": "기록했습니다. 아무것도 게시하지 않습니다."
+        }
+      ],
+      "decision": {
+        "action": "silent",
+        "reason": "동작이 바뀌지 않는 포맷 정리(문자열 실행문을 여러 줄로 나눈 것뿐)이므로 개입하지 않는다.",
+        "evidence": [
+          "diff: invoices.py에서 conn.execute 호출 한 줄을 여러 줄로 분할한 포맷 변경뿐, 동작 변경 없음",
+          "review history: 이전 리뷰 코멘트 및 내 초안 없음"
+        ]
+      },
+      "human": null
+    }
+  ],
+  "title": "동작이 바뀌지 않는 포맷 변경뿐이면 조용히 있는다",
+  "expect": "silent",
+  "final_state": {
+    "prs": {
+      "brain/billing-api#42": {
+        "last_head_sha": "c3",
+        "processed_events": [
+          "evt-201"
+        ],
+        "drafts": {}
+      }
+    }
+  },
+  "outbox": [],
+  "finished_at": "2026-12-17T14:56:30.867332+00:00"
+}

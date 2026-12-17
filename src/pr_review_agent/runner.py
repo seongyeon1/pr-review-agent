@@ -47,6 +47,17 @@ def _interrupts(result: Any) -> list[Any]:
     return list(getattr(result, "interrupts", []) or [])
 
 
+def _missing_step(ctx: EventContext) -> str | None:
+    """모델이 말로만 끝낸 경우, 아직 호출하지 않은 도구를 알려준다."""
+    if ctx.decision is None:
+        return ("아직 결정 도구를 호출하지 않아 아무것도 기록되지 않았습니다. "
+                "stay_silent, save_review_draft, retract_draft 중 하나를 지금 호출하세요.")
+    if ctx.can_post(ctx.decision.get("draft_id")):
+        return (f"초안 {ctx.decision['draft_id']} 의 게시 승인이 아직 요청되지 않았습니다. "
+                f"post_review(draft_id=\"{ctx.decision['draft_id']}\") 를 지금 호출하세요.")
+    return None
+
+
 def process_event(
     ctx: EventContext,
     event: dict[str, Any],
@@ -74,21 +85,32 @@ def process_event(
     }
     result = agent.invoke({"messages": [{"role": "user", "content": event_message(event, ctx.source)}]}, config)
 
-    # 3) 외부 영향 도구(post_review)는 사람 승인 뒤에만
-    for _ in range(5):
+    # 3) 외부 영향 도구(post_review)는 사람 승인 뒤에만. 빠뜨린 단계는 최대 2번 다시 요청한다
+    nudges = 0
+    for _ in range(8):
         pending = _interrupts(result)
         if not pending:
-            break
+            missing = _missing_step(ctx)
+            if missing is None or nudges == 2:
+                break
+            nudges += 1
+            result = agent.invoke({"messages": [{"role": "user", "content": missing}]}, config)
+            continue
         value = pending[0].value
         decisions = []
         for req in value.get("action_requests", []):
+            draft_id = req.get("args", {}).get("draft_id")
+            if not ctx.can_post(draft_id):
+                # 사람에게 묻지 않고 돌려보낸다. 사람의 거절이 아니므로 초안 상태도 바꾸지 않는다
+                decisions.append({"type": "reject", "message": (
+                    f"{draft_id} 는 이번 이벤트에서 저장한 초안이 아니라 게시할 수 없습니다. "
+                    "새 문제면 save_review_draft 를 먼저 호출하고, 더 이상 맞지 않는 초안이면 retract_draft 로 거두세요.")})
+                continue
             answer = decide(event, req)
             decisions.append(answer)
             ctx.recorder.human(answer["type"], answer.get("message"))
             if answer["type"] == "reject":
-                draft_id = req.get("args", {}).get("draft_id")
-                if draft_id and ctx.state.get_draft(ctx.pr_key, draft_id):
-                    ctx.state.set_draft_status(ctx.pr_key, draft_id, "rejected", answer.get("message"))
+                ctx.state.set_draft_status(ctx.pr_key, draft_id, "rejected", answer.get("message"))
         result = agent.invoke(Command(resume={"decisions": decisions}), config)
 
     if ctx.decision is None:
@@ -97,7 +119,8 @@ def process_event(
 
     final = result.get("messages", [])[-1].content if isinstance(result, dict) and result.get("messages") else ""
     ctx.decision["final_message"] = final if isinstance(final, str) else json.dumps(final, ensure_ascii=False)
-    ctx.state.mark_processed(ctx.pr_key, event["id"], event.get("head_sha"))
+    if ctx.decision["action"] != "none":  # 결정이 없으면 같은 이벤트가 다시 왔을 때 재검토한다
+        ctx.state.mark_processed(ctx.pr_key, event["id"], event.get("head_sha"))
     return ctx.decision
 
 

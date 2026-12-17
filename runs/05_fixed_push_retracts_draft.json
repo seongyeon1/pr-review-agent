@@ -1,0 +1,92 @@
+{
+  "scenario": "05_fixed_push_retracts_draft",
+  "started_at": "2026-12-17T14:56:43.386377+00:00",
+  "profile": {
+    "name": "성연",
+    "role": "백엔드 개발자",
+    "goal": "내 리뷰가 걸린 PR에서 장애와 보안 위험을 놓치지 않기",
+    "focus": "bugs_security"
+  },
+  "events": [
+    {
+      "input": {
+        "id": "evt-501",
+        "type": "push",
+        "head_sha": "g7",
+        "pusher": "seoa"
+      },
+      "tool_calls": [
+        {
+          "tool": "get_pr_diff",
+          "args": {
+            "head_sha": "g7"
+          },
+          "result": "base f5 -> head g7\n--- a/app/auth.py\n+++ b/app/auth.py\n@@ -7,1 +7,1 @@\n      -    claims = jwt.decode(token, SECRET, algorithms=[\"HS256\"], options={\"verify_exp\": False})\n    7 +    claims = jwt.decode(token, SECRET, algorithms=[\"HS256\"])"
+        },
+        {
+          "tool": "get_review_history",
+          "args": {},
+          "result": "{\"review_comments\": [], \"my_drafts\": {\"d1\": {\"status\": \"pending\", \"head_sha\": \"f5\", \"event_id\": \"evt-500\", \"summary\": \"만료된 토큰도 통과하는 보안 문제\", \"comments\": [{\"path\": \"app/auth.py\", \"line\": 7, \"severity\": \"security\", \"body\": \"verify_exp=False 라서 만료된 토큰으로도 인증돼요. 옵션을 빼 주세요.\"}], \"evidence\": [\"app/auth.py:7 @f5\"]}}, \"last_processed_head_sha\": \"f5\"}"
+        },
+        {
+          "tool": "retract_draft",
+          "args": {
+            "draft_id": "d1",
+            "reason": "새 push에서 verify_exp=False 옵션이 제거되어 이전 보안 지적이 더 이상 유효하지 않음"
+          },
+          "result": "d1 거둠"
+        }
+      ],
+      "decision": {
+        "action": "retract",
+        "reason": "새 push에서 verify_exp=False 옵션이 제거되어 이전 보안 지적이 더 이상 유효하지 않음",
+        "evidence": [
+          "diff: options={'verify_exp': False} 제거됨",
+          "review d1: app/auth.py:7 @f5 — 이제 수정됨"
+        ],
+        "draft_id": "d1"
+      },
+      "human": null
+    }
+  ],
+  "title": "전에 만든 초안이 새 push로 맞지 않게 되면 거둔다 (정정)",
+  "expect": "retract",
+  "final_state": {
+    "prs": {
+      "brain/billing-api#44": {
+        "last_head_sha": "g7",
+        "processed_events": [
+          "evt-500",
+          "evt-501"
+        ],
+        "drafts": {
+          "d1": {
+            "status": "retracted",
+            "head_sha": "f5",
+            "event_id": "evt-500",
+            "summary": "만료된 토큰도 통과하는 보안 문제",
+            "comments": [
+              {
+                "path": "app/auth.py",
+                "line": 7,
+                "severity": "security",
+                "body": "verify_exp=False 라서 만료된 토큰으로도 인증돼요. 옵션을 빼 주세요."
+              }
+            ],
+            "evidence": [
+              "app/auth.py:7 @f5"
+            ],
+            "history": [
+              {
+                "status": "retracted",
+                "note": "새 push에서 verify_exp=False 옵션이 제거되어 이전 보안 지적이 더 이상 유효하지 않음"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "outbox": [],
+  "finished_at": "2026-12-17T14:56:48.031549+00:00"
+}

@@ -1,0 +1,63 @@
+{
+  "scenario": "07_duplicate_delivery_silent",
+  "started_at": "2026-12-17T14:56:51.752482+00:00",
+  "profile": {
+    "name": "성연",
+    "role": "백엔드 개발자",
+    "goal": "내 리뷰가 걸린 PR에서 장애와 보안 위험을 놓치지 않기",
+    "focus": "bugs_security"
+  },
+  "events": [
+    {
+      "input": {
+        "id": "evt-101",
+        "type": "push",
+        "head_sha": "b2",
+        "pusher": "jiwoo"
+      },
+      "tool_calls": [],
+      "decision": {
+        "action": "silent",
+        "reason": "같은 이벤트(evt-101)가 다시 도착했습니다. 이미 처리했으므로 개입하지 않습니다.",
+        "evidence": [
+          "state: processed_events"
+        ],
+        "by": "gate"
+      },
+      "human": null
+    },
+    {
+      "input": {
+        "id": "evt-701",
+        "type": "push",
+        "head_sha": "b2",
+        "pusher": "jiwoo"
+      },
+      "tool_calls": [],
+      "decision": {
+        "action": "silent",
+        "reason": "head b2 는 이미 처리한 커밋입니다. 새 변경이 없어 개입하지 않습니다.",
+        "evidence": [
+          "state: processed_events"
+        ],
+        "by": "gate"
+      },
+      "human": null
+    }
+  ],
+  "title": "같은 webhook이 다시 오거나 이미 처리한 커밋이면 LLM을 부르지 않고 침묵한다",
+  "expect": "silent (gate) x2",
+  "final_state": {
+    "prs": {
+      "brain/billing-api#41": {
+        "last_head_sha": "b2",
+        "processed_events": [
+          "evt-101"
+        ],
+        "drafts": {}
+      }
+    }
+  },
+  "outbox": [],
+  "finished_at": "2026-12-17T14:56:51.752571+00:00"
+}
