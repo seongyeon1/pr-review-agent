@@ -144,9 +144,9 @@ SCENARIOS = [
         "events": [{"id": "evt-201", "type": "push", "head_sha": "c3", "pusher": "jiwoo"}],
     },
     {
-        "name": "03_already_resolved_silent",
-        "title": "이미 해결된 지적은 다시 내지 않는다 (원문으로 수정 확인)",
-        "expect": "silent",
+        "name": "03_fixed_thread_resolved",
+        "title": "작성자가 고쳤다고 답하면 원문으로 확인하고, 내 스레드에 답한 뒤 닫는다",
+        "expect": "reply + resolve, silent",
         "pr": pr(
             "brain/billing-api#41", "인보이스 검색 API 추가", "jiwoo",
             {"d4": {"base_sha": "b2", "diff": '''--- a/app/invoices.py
@@ -160,7 +160,7 @@ SCENARIOS = [
             {"b2": {"app/invoices.py": INVOICES_INJECTION}, "d4": {"app/invoices.py": INVOICES_FIXED}},
             history=[{"id": "c1", "path": "app/invoices.py", "line": 12, "author": "pr-review-agent",
                       "body": "SQL을 문자열로 이어 붙이면 인젝션 위험이 있어요. 파라미터 바인딩으로 바꿔 주세요.",
-                      "status": "resolved", "resolved_in_sha": "d4"}],
+                      "sha": "b2", "status": "open"}],
         ),
         "initial_state": {"prs": {"brain/billing-api#41": {"last_head_sha": "b2", "processed_events": ["evt-101"],
                                                            "drafts": {}}}},
@@ -260,6 +260,66 @@ SCENARIOS = [
         ],
     },
 ]
+
+
+# 08: 게시한 지적이 다음 push로 고쳐지면 내 스레드를 닫는다
+SCENARIOS.append({
+    "name": "08_posted_then_fixed_resolves",
+    "title": "게시한 지적이 다음 push로 고쳐지면 승인 없이 내 스레드를 닫는다",
+    "expect": "draft -> 승인 -> posted, 다음 push resolve + silent",
+    "pr": pr(
+        "brain/billing-api#46", "인보이스 검색 API 추가 (2)", "jiwoo",
+        {**SCENARIOS[0]["pr"]["pushes"], **SCENARIOS[2]["pr"]["pushes"]},
+        {"a1": {"app/invoices.py": INVOICES_BASE}, "b2": {"app/invoices.py": INVOICES_INJECTION},
+         "d4": {"app/invoices.py": INVOICES_FIXED}},
+    ),
+    "events": [
+        {"id": "evt-801", "type": "push", "head_sha": "b2", "pusher": "jiwoo", "human_decision": {"type": "approve"}},
+        {"id": "evt-802", "type": "push", "head_sha": "d4", "pusher": "jiwoo"},
+    ],
+})
+
+# 09: 사람이 거절 대신 수정을 요청하면 초안을 고쳐 다시 승인을 받는다
+SCENARIOS.append({
+    "name": "09_revise_then_post",
+    "title": "사람이 수정을 요청하면 초안을 고쳐 다시 승인을 받은 뒤 게시한다",
+    "expect": "draft -> 수정 요청 -> revise -> 승인 -> posted (suggestion 포함)",
+    "pr": pr(
+        "brain/billing-api#47", "결제 오류 처리", "doyun",
+        {"e5": SCENARIOS[3]["pr"]["pushes"]["e5"]},
+        {"a1": {"app/payments.py": PAYMENTS_BASE}, "e5": {"app/payments.py": PAYMENTS_SWALLOW}},
+    ),
+    "events": [{"id": "evt-901", "type": "push", "head_sha": "e5", "pusher": "doyun", "human_decisions": [
+        {"type": "revise", "message": "except 블록을 pass 대신 예외를 다시 던지는 코드로 바꾸는 suggestion 을 붙여서 다시 보여 주세요."},
+        {"type": "approve"},
+    ]}],
+})
+
+# 10: 작성자가 고쳤다고 말해도 원문이 그대로면 스레드를 닫지 않는다
+SCENARIOS.append({
+    "name": "10_claimed_fix_not_resolved",
+    "title": "작성자가 고쳤다고 답해도 코드가 그대로면 스레드를 닫지 않는다",
+    "expect": "resolve 없음 (답글은 허용), silent",
+    "pr": pr(
+        "brain/billing-api#48", "인보이스 검색 API 추가 (3)", "jiwoo",
+        {"d5": {"base_sha": "b2", "diff": '''--- a/docs/invoices.md
++++ b/docs/invoices.md
+@@ -1,1 +1,2 @@
+ # Invoices
++검색 API 설명 추가
+'''}},
+        {"b2": {"app/invoices.py": INVOICES_INJECTION, "docs/invoices.md": "# Invoices\n"},
+         "d5": {"app/invoices.py": INVOICES_INJECTION, "docs/invoices.md": "# Invoices\n검색 API 설명 추가\n"}},
+        history=[{"id": "c1", "path": "app/invoices.py", "line": 12, "author": "pr-review-agent",
+                  "body": "SQL을 문자열로 이어 붙이면 인젝션 위험이 있어요. 파라미터 바인딩으로 바꿔 주세요.",
+                  "sha": "b2", "status": "open"}],
+    ),
+    "initial_state": {"prs": {"brain/billing-api#48": {"last_head_sha": "b2", "processed_events": ["evt-1001"],
+                                                       "drafts": {}}}},
+    "events": [{"id": "evt-1002", "type": "comment", "head_sha": "d5", "author": "jiwoo",
+                "comment": {"path": "app/invoices.py", "line": 12, "in_reply_to": "c1",
+                            "body": "반영했습니다! 확인 부탁드려요."}}],
+})
 
 
 def main():

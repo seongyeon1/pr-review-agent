@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+AGENT_AUTHOR = "pr-review-agent"
+
 
 @dataclass
 class FixturePRSource:
@@ -14,7 +16,7 @@ class FixturePRSource:
       key, title, author
       pushes: {head_sha: {"base_sha": ..., "diff": "unified diff"}}
       files: {sha: {path: content}}
-      review_history: [{id, path, line, author, body, status(open|resolved), resolved_in_sha?}]
+      review_history: [{id, path, line, sha, author, body, status(open|resolved), resolved_in_sha?, replies?}]
     """
 
     data: dict[str, Any]
@@ -43,7 +45,26 @@ class FixturePRSource:
     def review_history(self) -> list[dict[str, Any]]:
         return list(self.data.get("review_history", []))
 
+    def thread(self, comment_id: str) -> dict[str, Any] | None:
+        return next((c for c in self.data.get("review_history", []) if c["id"] == comment_id), None)
+
+    # 실제 GitHub 대신 outbox에 기록한다. GitHub 연동은 같은 인터페이스로 바꿔 끼운다.
     def post_review(self, review: dict[str, Any]) -> str:
-        # 실제 GitHub 대신 outbox에 기록한다. GitHub 연동은 같은 인터페이스로 바꿔 끼운다.
-        self.outbox.append(review)
+        self.outbox.append({"kind": "review", **review})
+        history = self.data.setdefault("review_history", [])
+        for c in review.get("comments", []):
+            history.append({"id": f"r{len(history) + 1}", "path": c["path"], "line": c["line"],
+                            "sha": review.get("head_sha"), "author": AGENT_AUTHOR, "body": c["body"],
+                            "status": "open"})
         return f"posted#{len(self.outbox)}"
+
+    def reply(self, comment_id: str, body: str) -> str:
+        self.thread(comment_id).setdefault("replies", []).append({"author": AGENT_AUTHOR, "body": body})
+        self.outbox.append({"kind": "reply", "in_reply_to": comment_id, "body": body})
+        return f"replied#{len(self.outbox)}"
+
+    def resolve(self, comment_id: str, sha: str | None) -> str:
+        thread = self.thread(comment_id)
+        thread["status"], thread["resolved_in_sha"] = "resolved", sha
+        self.outbox.append({"kind": "resolve", "comment_id": comment_id, "sha": sha})
+        return f"resolved#{len(self.outbox)}"

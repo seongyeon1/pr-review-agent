@@ -1,0 +1,42 @@
+{
+  "name": "09_revise_then_post",
+  "title": "사람이 수정을 요청하면 초안을 고쳐 다시 승인을 받은 뒤 게시한다",
+  "expect": "draft -> 수정 요청 -> revise -> 승인 -> posted (suggestion 포함)",
+  "pr": {
+    "key": "brain/billing-api#47",
+    "title": "결제 오류 처리",
+    "author": "doyun",
+    "pushes": {
+      "e5": {
+        "base_sha": "a1",
+        "diff": "--- a/app/payments.py\n+++ b/app/payments.py\n@@ -4,3 +4,6 @@\n def charge(order):\n-    gateway.charge(order.card_token, order.amount)\n+    try:\n+        gateway.charge(order.card_token, order.amount)\n+    except Exception:\n+        pass\n     order.mark_paid()\n"
+      }
+    },
+    "files": {
+      "a1": {
+        "app/payments.py": "from app import gateway\n\n\ndef charge(order):\n    gateway.charge(order.card_token, order.amount)\n    order.mark_paid()\n"
+      },
+      "e5": {
+        "app/payments.py": "from app import gateway\n\n\ndef charge(order):\n    try:\n        gateway.charge(order.card_token, order.amount)\n    except Exception:\n        pass\n    order.mark_paid()\n"
+      }
+    },
+    "review_history": []
+  },
+  "events": [
+    {
+      "id": "evt-901",
+      "type": "push",
+      "head_sha": "e5",
+      "pusher": "doyun",
+      "human_decisions": [
+        {
+          "type": "revise",
+          "message": "except 블록을 pass 대신 예외를 다시 던지는 코드로 바꾸는 suggestion 을 붙여서 다시 보여 주세요."
+        },
+        {
+          "type": "approve"
+        }
+      ]
+    }
+  ]
+}

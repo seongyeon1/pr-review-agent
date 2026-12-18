@@ -19,7 +19,7 @@ class RunRecorder:
         self._current: dict[str, Any] | None = None
 
     def start_event(self, event: dict[str, Any]) -> None:
-        self._current = {"input": event, "tool_calls": [], "decision": None, "human": None}
+        self._current = {"input": event, "tool_calls": [], "decision": None, "human": []}
         self.record["events"].append(self._current)
 
     def tool_call(self, name: str, args: dict[str, Any], result: Any) -> None:
@@ -32,7 +32,8 @@ class RunRecorder:
 
     def human(self, decision: str, message: str | None = None) -> None:
         if self._current is not None:
-            self._current["human"] = {"decision": decision, "message": message}
+            # 수정 요청 뒤 다시 묻는 경우가 있어 결정을 차례로 남긴다
+            self._current["human"].append({"decision": decision, "message": message})
 
     def set_trace(self, url: str | None) -> None:
         if self._current is not None and url:

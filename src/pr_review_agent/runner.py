@@ -16,9 +16,9 @@ from .profile import UserProfile, load_profile
 from .recorder import RunRecorder
 from .source import FixturePRSource
 from .state import StateStore
-from .tools import DECISION_TOOLS
+from .tools import DECISION_TOOLS, THREAD_TOOLS
 
-# (event, action_request) -> {"type": "approve"} | {"type": "reject", "message": "..."}
+# (event, action_request) -> {"type": "approve"} | {"type": "reject" | "revise", "message": "..."}
 DecideFn = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 
 
@@ -53,6 +53,13 @@ def _missing_step(ctx: EventContext) -> tuple[str, set[str]] | None:
     if ctx.decision is None:
         return ("아직 결정 도구를 호출하지 않아 아무것도 기록되지 않았습니다. "
                 "stay_silent, save_review_draft, retract_draft 중 하나를 지금 호출하세요."), DECISION_TOOLS
+    if ctx.revision_request is not None:
+        return (f"사용자가 초안 수정을 요청했습니다: {ctx.revision_request}\n"
+                f"revise_draft(draft_id=\"{ctx.decision['draft_id']}\") 로 고치세요."), {"revise_draft"}
+    if threads := ctx.unsettled_threads():
+        ids = ", ".join(t["id"] for t in threads)
+        return (f"내 스레드 {ids} 의 파일이 바뀌었는데 아직 정리하지 않았습니다. 원문으로 고쳐졌으면 resolve_thread 로 닫고, "
+                "아직 남아 있으면 reply_to_thread 로 무엇이 남았는지 답하세요."), THREAD_TOOLS
     if ctx.can_post(ctx.decision.get("draft_id")):
         return (f"초안 {ctx.decision['draft_id']} 의 게시 승인이 아직 요청되지 않았습니다. "
                 f"post_review(draft_id=\"{ctx.decision['draft_id']}\") 를 지금 호출하세요."), {"post_review"}
@@ -69,6 +76,8 @@ def process_event(
     ctx.event = event
     ctx.decision = None
     ctx.asked_old_drafts = False
+    ctx.revision_request = None
+    ctx.touched_threads = set()
     ctx.recorder.start_event(event)
 
     # 1) 같은 이벤트가 다시 온 경우: LLM 없이 침묵
@@ -112,7 +121,11 @@ def process_event(
             answer = decide(event, req)
             decisions.append(answer)
             ctx.recorder.human(answer["type"], answer.get("message"))
-            if answer["type"] == "reject":
+            if answer["type"] == "revise":
+                # HITL 에는 거절로 돌려보내고, 초안은 pending 으로 둔 채 고치게 한다
+                ctx.revision_request = answer.get("message") or "초안을 고쳐 주세요."
+                decisions[-1] = {"type": "reject", "message": f"게시하지 않았습니다. 사용자의 수정 요청: {ctx.revision_request}"}
+            elif answer["type"] == "reject":
                 ctx.state.set_draft_status(ctx.pr_key, draft_id, "rejected", answer.get("message"))
         result = agent.invoke(Command(resume={"decisions": decisions}), config)
 
@@ -128,6 +141,8 @@ def process_event(
 
 
 def scenario_decider(mode: str) -> DecideFn:
+    asked: dict[str, int] = {}
+
     def decide(event: dict[str, Any], req: dict[str, Any]) -> dict[str, Any]:
         if mode == "approve":
             return {"type": "approve"}
@@ -136,13 +151,18 @@ def scenario_decider(mode: str) -> DecideFn:
         if mode == "ask":
             print("\n--- 게시 승인 요청 ---")
             print(json.dumps(req.get("args", {}), ensure_ascii=False, indent=2))
-            ans = input("게시할까요? [y/N] ").strip().lower()
+            ans = input("게시할까요? [y=게시 / r=수정 요청 / N=거절] ").strip().lower()
             if ans == "y":
                 return {"type": "approve"}
+            if ans == "r":
+                return {"type": "revise", "message": input("무엇을 고칠까요? ").strip()}
             msg = input("거절 사유(선택): ").strip() or "사용자가 게시를 거절했습니다."
             return {"type": "reject", "message": msg}
-        # scenario: 시나리오에 적힌 사람의 결정을 재생
-        return event.get("human_decision") or {"type": "reject", "message": "시나리오에 결정이 없어 보류합니다."}
+        # scenario: 시나리오에 적힌 사람의 결정을 재생. 승인 요청이 여러 번이면 human_decisions 를 차례로
+        n = asked[event["id"]] = asked.get(event["id"], 0) + 1
+        answers = event.get("human_decisions") or [event.get("human_decision")]
+        answer = answers[n - 1] if n <= len(answers) else None
+        return answer or {"type": "reject", "message": "시나리오에 결정이 없어 보류합니다."}
 
     return decide
 
@@ -170,5 +190,6 @@ def run_scenario(
 
     recorder.record["final_state"] = state.data
     recorder.record["outbox"] = source.outbox
+    recorder.record["final_review_history"] = source.review_history()
     out = recorder.write(Path(out_dir) / f"{name}.json")
     return {"name": name, "decisions": decisions, "record_path": str(out), "outbox": source.outbox}

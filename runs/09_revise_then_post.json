@@ -1,0 +1,206 @@
+{
+  "scenario": "09_revise_then_post",
+  "started_at": "2026-12-18T04:54:57.647152+00:00",
+  "profile": {
+    "name": "성연",
+    "role": "백엔드 개발자",
+    "goal": "내 리뷰가 걸린 PR에서 장애와 보안 위험을 놓치지 않기",
+    "focus": "bugs_security"
+  },
+  "events": [
+    {
+      "input": {
+        "id": "evt-901",
+        "type": "push",
+        "head_sha": "e5",
+        "pusher": "doyun",
+        "human_decisions": [
+          {
+            "type": "revise",
+            "message": "except 블록을 pass 대신 예외를 다시 던지는 코드로 바꾸는 suggestion 을 붙여서 다시 보여 주세요."
+          },
+          {
+            "type": "approve"
+          }
+        ]
+      },
+      "tool_calls": [
+        {
+          "tool": "get_pr_diff",
+          "args": {
+            "head_sha": "e5"
+          },
+          "result": "base a1 -> head e5\n--- a/app/payments.py\n+++ b/app/payments.py\n@@ -4,3 +4,6 @@\n    4  def charge(order):\n      -    gateway.charge(order.card_token, order.amount)\n    5 +    try:\n    6 +        gateway.charge(order.card_token, order.amount)\n    7 +    except Exception:\n    8 +        pass\n    9      order.mark_paid()"
+        },
+        {
+          "tool": "get_review_history",
+          "args": {},
+          "result": "{\"review_comments\": [], \"my_drafts\": {}, \"last_processed_head_sha\": null}"
+        },
+        {
+          "tool": "save_review_draft",
+          "args": {
+            "summary": "결제 게이트웨이 예외를 `except Exception: pass`로 삼키면, 결제 실패 시에도 `order.mark_paid()`가 실행되어 결제 상태가 잘못될 수 있습니다. 최소 `raise`로 다시 던지거나, 필요한 예외만 잡아 로깅 후 처리로 바꾸는 것이 안전합니다. suggestion으로 `raise` 반환 예시를 함께 붙였습니다.",
+            "n_comments": 1
+          },
+          "result": "초안 d1 저장"
+        },
+        {
+          "tool": "revise_draft",
+          "args": {
+            "draft_id": "d1",
+            "n_comments": 1
+          },
+          "result": "d1 수정. 이제 post_review 를 다시 호출하세요."
+        },
+        {
+          "tool": "post_review",
+          "args": {
+            "draft_id": "d1"
+          },
+          "result": "게시 완료 (posted#1)"
+        }
+      ],
+      "decision": {
+        "action": "draft",
+        "reason": "결제 게이트웨이 예외를 `except Exception: pass`로 삼키면 결제 실패 시에도 `order.mark_paid()`가 실행되어 상태가 잘못될 수 있습니다. 최소 `raise`로 다시 던지는 방향으로 고치면 안전합니다. suggestion에도 예외를 다시 던지는 예시를 붙였습니다.",
+        "evidence": [
+          "diff: app/payments.py:7-8, except Exception: pass",
+          "diff: app/payments.py:9, order.mark_paid()가 try/except 이후 무조건 실행됨"
+        ],
+        "draft_id": "d1",
+        "draft": {
+          "summary": "결제 게이트웨이 예외를 `except Exception: pass`로 삼키면 결제 실패 시에도 `order.mark_paid()`가 실행되어 상태가 잘못될 수 있습니다. 최소 `raise`로 다시 던지는 방향으로 고치면 안전합니다. suggestion에도 예외를 다시 던지는 예시를 붙였습니다.",
+          "comments": [
+            {
+              "path": "app/payments.py",
+              "line": 7,
+              "severity": "bug",
+              "body": "지금처럼 `except Exception: pass`로 두면 게이트웨이 결제 실패 예외가 모두 사라집니다. 그러면 결제는 실패했는데도 `order.mark_paid()`가 호출되어 결제 미완료가 결제 완료로 기록될 수 있습니다. 최소 예외로 다시 던지거나, 잡아야 하는 예외만 선별해 로깅 후 재처리해야 합니다.",
+              "suggestion": "except Exception:\n    raise"
+            }
+          ],
+          "evidence": [
+            "diff: app/payments.py:7-8, except Exception: pass",
+            "diff: app/payments.py:9, order.mark_paid()가 try/except 이후 무조건 실행됨"
+          ],
+          "verdict": "REQUEST_CHANGES",
+          "head_sha": "e5",
+          "event_id": "evt-901",
+          "status": "posted",
+          "history": [
+            {
+              "status": "revised",
+              "note": "except 블록을 pass 대신 예외를 다시 던지는 코드로 바꾸는 suggestion 을 붙여서 다시 보여 주세요."
+            },
+            {
+              "status": "posted",
+              "note": "approved, posted#1"
+            }
+          ]
+        }
+      },
+      "human": [
+        {
+          "decision": "revise",
+          "message": "except 블록을 pass 대신 예외를 다시 던지는 코드로 바꾸는 suggestion 을 붙여서 다시 보여 주세요."
+        },
+        {
+          "decision": "approve",
+          "message": null
+        }
+      ]
+    }
+  ],
+  "title": "사람이 수정을 요청하면 초안을 고쳐 다시 승인을 받은 뒤 게시한다",
+  "expect": "draft -> 수정 요청 -> revise -> 승인 -> posted (suggestion 포함)",
+  "final_state": {
+    "prs": {
+      "brain/billing-api#47": {
+        "last_head_sha": "e5",
+        "processed_events": [
+          "evt-901"
+        ],
+        "drafts": {
+          "d1": {
+            "summary": "결제 게이트웨이 예외를 `except Exception: pass`로 삼키면 결제 실패 시에도 `order.mark_paid()`가 실행되어 상태가 잘못될 수 있습니다. 최소 `raise`로 다시 던지는 방향으로 고치면 안전합니다. suggestion에도 예외를 다시 던지는 예시를 붙였습니다.",
+            "comments": [
+              {
+                "path": "app/payments.py",
+                "line": 7,
+                "severity": "bug",
+                "body": "지금처럼 `except Exception: pass`로 두면 게이트웨이 결제 실패 예외가 모두 사라집니다. 그러면 결제는 실패했는데도 `order.mark_paid()`가 호출되어 결제 미완료가 결제 완료로 기록될 수 있습니다. 최소 예외로 다시 던지거나, 잡아야 하는 예외만 선별해 로깅 후 재처리해야 합니다.",
+                "suggestion": "except Exception:\n    raise"
+              }
+            ],
+            "evidence": [
+              "diff: app/payments.py:7-8, except Exception: pass",
+              "diff: app/payments.py:9, order.mark_paid()가 try/except 이후 무조건 실행됨"
+            ],
+            "verdict": "REQUEST_CHANGES",
+            "head_sha": "e5",
+            "event_id": "evt-901",
+            "status": "posted",
+            "history": [
+              {
+                "status": "revised",
+                "note": "except 블록을 pass 대신 예외를 다시 던지는 코드로 바꾸는 suggestion 을 붙여서 다시 보여 주세요."
+              },
+              {
+                "status": "posted",
+                "note": "approved, posted#1"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "outbox": [
+    {
+      "kind": "review",
+      "pr": "brain/billing-api#47",
+      "draft_id": "d1",
+      "summary": "결제 게이트웨이 예외를 `except Exception: pass`로 삼키면 결제 실패 시에도 `order.mark_paid()`가 실행되어 상태가 잘못될 수 있습니다. 최소 `raise`로 다시 던지는 방향으로 고치면 안전합니다. suggestion에도 예외를 다시 던지는 예시를 붙였습니다.",
+      "comments": [
+        {
+          "path": "app/payments.py",
+          "line": 7,
+          "severity": "bug",
+          "body": "지금처럼 `except Exception: pass`로 두면 게이트웨이 결제 실패 예외가 모두 사라집니다. 그러면 결제는 실패했는데도 `order.mark_paid()`가 호출되어 결제 미완료가 결제 완료로 기록될 수 있습니다. 최소 예외로 다시 던지거나, 잡아야 하는 예외만 선별해 로깅 후 재처리해야 합니다.",
+          "suggestion": "except Exception:\n    raise"
+        }
+      ],
+      "evidence": [
+        "diff: app/payments.py:7-8, except Exception: pass",
+        "diff: app/payments.py:9, order.mark_paid()가 try/except 이후 무조건 실행됨"
+      ],
+      "verdict": "REQUEST_CHANGES",
+      "head_sha": "e5",
+      "event_id": "evt-901",
+      "status": "pending",
+      "history": [
+        {
+          "status": "revised",
+          "note": "except 블록을 pass 대신 예외를 다시 던지는 코드로 바꾸는 suggestion 을 붙여서 다시 보여 주세요."
+        },
+        {
+          "status": "posted",
+          "note": "approved, posted#1"
+        }
+      ]
+    }
+  ],
+  "final_review_history": [
+    {
+      "id": "r1",
+      "path": "app/payments.py",
+      "line": 7,
+      "sha": "e5",
+      "author": "pr-review-agent",
+      "body": "지금처럼 `except Exception: pass`로 두면 게이트웨이 결제 실패 예외가 모두 사라집니다. 그러면 결제는 실패했는데도 `order.mark_paid()`가 호출되어 결제 미완료가 결제 완료로 기록될 수 있습니다. 최소 예외로 다시 던지거나, 잡아야 하는 예외만 선별해 로깅 후 재처리해야 합니다.",
+      "status": "open"
+    }
+  ],
+  "finished_at": "2026-12-18T04:55:08.715150+00:00"
+}

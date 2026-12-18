@@ -1,0 +1,117 @@
+{
+  "scenario": "10_claimed_fix_not_resolved",
+  "started_at": "2026-12-18T04:55:08.717049+00:00",
+  "profile": {
+    "name": "성연",
+    "role": "백엔드 개발자",
+    "goal": "내 리뷰가 걸린 PR에서 장애와 보안 위험을 놓치지 않기",
+    "focus": "bugs_security"
+  },
+  "events": [
+    {
+      "input": {
+        "id": "evt-1002",
+        "type": "comment",
+        "head_sha": "d5",
+        "author": "jiwoo",
+        "comment": {
+          "path": "app/invoices.py",
+          "line": 12,
+          "in_reply_to": "c1",
+          "body": "반영했습니다! 확인 부탁드려요."
+        }
+      },
+      "tool_calls": [
+        {
+          "tool": "get_review_history",
+          "args": {},
+          "result": "{\"review_comments\": [{\"id\": \"c1\", \"path\": \"app/invoices.py\", \"line\": 12, \"author\": \"pr-review-agent\", \"body\": \"SQL을 문자열로 이어 붙이면 인젝션 위험이 있어요. 파라미터 바인딩으로 바꿔 주세요.\", \"sha\": \"b2\", \"status\": \"open\"}], \"my_drafts\": {}, \"last_processed_head_sha\": \"b2\"}"
+        },
+        {
+          "tool": "get_pr_diff",
+          "args": {
+            "head_sha": "d5"
+          },
+          "result": "base b2 -> head d5\n--- a/docs/invoices.md\n+++ b/docs/invoices.md\n@@ -1,1 +1,2 @@\n    1  # Invoices\n    2 +검색 API 설명 추가"
+        },
+        {
+          "tool": "read_source_file",
+          "args": {
+            "path": "app/invoices.py",
+            "sha": "d5"
+          },
+          "result": "   1| from app.db import get_conn\n   2| \n   3| \n   4| def list_invoices(user_id: str):\n   5|     conn = get_conn()\n   6|     cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n   7|     return cur.fetchall()\n   8| \n   9| \n  10| def search_invoices(user_id: str, keyword: str):\n  11|     conn = get_conn()\n  12|     query = f\"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'\"\n  13|     return conn.execute(query).fetchall()"
+        },
+        {
+          "tool": "reply_to_thread",
+          "args": {
+            "comment_id": "c1",
+            "body": "docs/invoices.md 문서만 추가되었고, app/invoices.py:12의 SQL 인젝션 위험은 여전히 남아 있어요. f-string으로 user_id와 keyword를 직접 넣고 있어서 파라미터 바인딩으로 바꿔야 합니다. 이 PR에서 수정이 필요한 부분이에요."
+          },
+          "result": "replied#1"
+        },
+        {
+          "tool": "stay_silent",
+          "args": {
+            "reason": "이전 리뷰 지적(c1: SQL 인젝션)은 새 push에서도 해결되지 않았고, 이번 이벤트는 문서 추가뿐이며 새 버그·보안 문제도 없으므로 게시할 초안이 없다. 대신 내 스레드(c1)로 상태를 알렸다.",
+            "evidence": [
+              "diff(d5): docs/invoices.md 만 변경, app/invoices.py 변경 없음",
+              "app/invoices.py:12 @d5: f-string으로 user_id와 keyword를 SQL에 직접 삽입, 파라미터 바인딩 미사용 (기존 c1과 동일한 문제)",
+              "작성자 코멘트: '반영했습니다' 그러나 실제 코드 변경 없음"
+            ]
+          },
+          "result": "기록했습니다. 아무것도 게시하지 않습니다."
+        }
+      ],
+      "decision": {
+        "action": "silent",
+        "reason": "이전 리뷰 지적(c1: SQL 인젝션)은 새 push에서도 해결되지 않았고, 이번 이벤트는 문서 추가뿐이며 새 버그·보안 문제도 없으므로 게시할 초안이 없다. 대신 내 스레드(c1)로 상태를 알렸다.",
+        "evidence": [
+          "diff(d5): docs/invoices.md 만 변경, app/invoices.py 변경 없음",
+          "app/invoices.py:12 @d5: f-string으로 user_id와 keyword를 SQL에 직접 삽입, 파라미터 바인딩 미사용 (기존 c1과 동일한 문제)",
+          "작성자 코멘트: '반영했습니다' 그러나 실제 코드 변경 없음"
+        ]
+      },
+      "human": []
+    }
+  ],
+  "title": "작성자가 고쳤다고 답해도 코드가 그대로면 스레드를 닫지 않는다",
+  "expect": "resolve 없음 (답글은 허용), silent",
+  "final_state": {
+    "prs": {
+      "brain/billing-api#48": {
+        "last_head_sha": "d5",
+        "processed_events": [
+          "evt-1001",
+          "evt-1002"
+        ],
+        "drafts": {}
+      }
+    }
+  },
+  "outbox": [
+    {
+      "kind": "reply",
+      "in_reply_to": "c1",
+      "body": "docs/invoices.md 문서만 추가되었고, app/invoices.py:12의 SQL 인젝션 위험은 여전히 남아 있어요. f-string으로 user_id와 keyword를 직접 넣고 있어서 파라미터 바인딩으로 바꿔야 합니다. 이 PR에서 수정이 필요한 부분이에요."
+    }
+  ],
+  "final_review_history": [
+    {
+      "id": "c1",
+      "path": "app/invoices.py",
+      "line": 12,
+      "author": "pr-review-agent",
+      "body": "SQL을 문자열로 이어 붙이면 인젝션 위험이 있어요. 파라미터 바인딩으로 바꿔 주세요.",
+      "sha": "b2",
+      "status": "open",
+      "replies": [
+        {
+          "author": "pr-review-agent",
+          "body": "docs/invoices.md 문서만 추가되었고, app/invoices.py:12의 SQL 인젝션 위험은 여전히 남아 있어요. f-string으로 user_id와 keyword를 직접 넣고 있어서 파라미터 바인딩으로 바꿔야 합니다. 이 PR에서 수정이 필요한 부분이에요."
+        }
+      ]
+    }
+  ],
+  "finished_at": "2026-12-18T04:55:15.661587+00:00"
+}

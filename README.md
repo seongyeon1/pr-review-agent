@@ -18,8 +18,8 @@
 | 사용자 | `examples/profiles/*.json` 대상, 목표, 선호 한 가지(`focus`: 버그·보안만 / 스타일 포함) |
 | 입력 | PR 이벤트(push, 코멘트). `examples/scenarios/*.json` 로컬 이벤트 재생 |
 | 판단 | `create_deep_agent` + 읽기 도구 3개(`get_pr_diff`, `read_source_file`, `get_review_history`)와 PR별 이전 상태 |
-| 결과 | 파일·라인·커밋 근거가 붙은 리뷰 코멘트 초안 (`save_review_draft`) |
-| 통제 | 개입할 이유가 없으면 `stay_silent`로 사유만 기록. 게시(`post_review`)는 `interrupt_on`으로 사람 승인 후에만 실행. 거절된 지적은 다시 내지 않음 |
+| 결과 | 파일·라인·커밋 근거가 붙은 리뷰 초안 (`save_review_draft`). 리뷰 본문, 판정(`COMMENT`/`REQUEST_CHANGES`), 코멘트별 수정 제안(`suggestion`)을 담는다 |
+| 통제 | 개입할 이유가 없으면 `stay_silent`로 사유만 기록. 게시(`post_review`)는 `interrupt_on`으로 사람 승인 후에만 실행. 거절된 지적은 다시 내지 않고, 수정 요청을 받으면 초안을 고쳐(`revise_draft`) 다시 승인을 받음. 내가 단 스레드의 답글(`reply_to_thread`)과 닫기(`resolve_thread`)는 승인 없이 하되, 지적한 파일이 그대로면 닫지 못함 |
 | 기록 | `runs/<시나리오>.json`에 입력, 도구 호출, 근거, 최종 행동 또는 보류 사유, 사람 결정. LangSmith trace 자동 수집 |
 
 ## 빠르게 실행하기
@@ -32,7 +32,7 @@ cp .env.example .env   # ANTHROPIC_API_KEY, LANGSMITH_API_KEY 입력
 # 시나리오 하나
 pr-review-agent replay examples/scenarios/01_new_risk_approved.json
 
-# 게시 승인을 직접 묻게 하기
+# 게시 승인을 직접 묻게 하기 (y=게시, r=수정 요청, N=거절)
 pr-review-agent replay examples/scenarios/01_new_risk_approved.json --decision ask
 
 # 개인화: 같은 이벤트를 다른 선호로
@@ -52,11 +52,14 @@ Upstage Solar는 `pip install -e ".[dev,upstage]"` 후 `PR_AGENT_MODEL=upstage:s
 |---|---|---|
 | 01 | 새 SQL 인젝션 코드가 push됨 | 초안 작성 → 승인 → 게시 |
 | 02 | 줄바꿈만 바뀐 push | 침묵 |
-| 03 | 작성자가 "수정했어요, 다시 봐주세요" 코멘트 | 원문으로 수정 확인 후 침묵 |
+| 03 | 작성자가 내 스레드에 "수정했어요, 다시 봐주세요" 답글 | 원문으로 수정 확인 → 답글 + 스레드 닫기, 침묵 |
 | 04 | 결제 예외를 삼키는 코드 → 사용자가 게시 거절 → 문서만 바뀐 다음 push | 거절 반영, 다음 이벤트도 침묵 |
 | 05 | 전에 만든 초안의 문제를 고친 push | 초안 거둠 (정정) |
 | 06 | 스타일 문제뿐인 push | 버그·보안 선호면 침묵, 스타일 포함 선호면 초안 (개인화) |
 | 07 | 같은 webhook 재전송, 이미 처리한 커밋 | LLM 호출 없이 침묵 |
+| 08 | 게시한 SQL 인젝션 지적을 고친 다음 push | 승인 없이 내 스레드 닫기, 침묵 |
+| 09 | 사람이 "수정 제안을 붙여서 다시 보여 주세요"라고 요청 | 초안 고침 → 다시 승인 → 게시 |
+| 10 | 작성자가 고쳤다고 답했지만 코드는 그대로 | 스레드를 닫지 않음 |
 
 시나리오는 `scripts/make_scenarios.py`에서 만듭니다.
 

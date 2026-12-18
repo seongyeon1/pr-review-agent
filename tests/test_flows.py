@@ -51,7 +51,7 @@ def test_rejected_draft_is_not_posted(tmp_path):
     assert second["action"] == "silent"
     rec = json.loads(Path(res["record_path"]).read_text(encoding="utf-8"))
     assert rec["final_state"]["prs"]["brain/billing-api#43"]["drafts"]["d1"]["status"] == "rejected"
-    assert rec["events"][0]["human"]["decision"] == "reject"
+    assert [h["decision"] for h in rec["events"][0]["human"]] == ["reject"]
 
 
 def test_fixed_push_retracts_pending_draft(tmp_path):
@@ -140,7 +140,7 @@ def test_stale_draft_never_reaches_approval(tmp_path):
     res = run_scenario(SC / "05_fixed_push_retracts_draft.json", "approve", out_dir=tmp_path, model=model)
     assert res["outbox"] == []
     assert res["decisions"][0]["action"] == "retract"
-    assert _record(res)["events"][0]["human"] is None
+    assert _record(res)["events"][0]["human"] == []
 
 
 def test_diff_lines_carry_new_file_numbers():
@@ -200,3 +200,121 @@ def test_unfixed_draft_cannot_be_retracted(tmp_path):
     drafts = _record(res)["final_state"]["prs"]["brain/billing-api#44"]["drafts"]
     assert res["decisions"][0]["action"] == "silent"
     assert drafts["d1"]["status"] == "pending"
+
+
+def _kinds(res):
+    return [o["kind"] for o in res["outbox"]]
+
+
+def test_fixed_thread_is_answered_and_resolved(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", call("get_review_history"), call("get_pr_diff", head_sha="d4")),
+        say("", call("reply_to_thread", comment_id="c1", body="파라미터 바인딩으로 바뀐 것 확인했어요."),
+            call("resolve_thread", comment_id="c1", reason="바인딩 적용", evidence=["app/invoices.py:12 @d4"])),
+        say("", call("stay_silent", reason="새 문제 없음", evidence=["diff: 바인딩 적용"])),
+        say("닫았어요."),
+    ])
+    res = run_scenario(SC / "03_fixed_thread_resolved.json", out_dir=tmp_path, model=model)
+    assert _kinds(res) == ["reply", "resolve"]
+    assert res["decisions"][0]["action"] == "silent"
+    assert _record(res)["final_review_history"][0]["status"] == "resolved"
+
+
+def test_claimed_fix_with_unchanged_code_keeps_thread_open(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", call("resolve_thread", comment_id="c1", reason="작성자가 반영했다고 함", evidence=[])),
+        say("", call("stay_silent", reason="아직 남아 있음", evidence=["app/invoices.py 변경 없음"])),
+        say("보류했어요."),
+    ])
+    res = run_scenario(SC / "10_claimed_fix_not_resolved.json", out_dir=tmp_path, model=model)
+    assert res["outbox"] == []
+    rec = _record(res)
+    assert "닫지 않았습니다" in rec["events"][0]["tool_calls"][0]["result"]
+
+
+def test_other_authors_thread_is_untouchable(tmp_path):
+    scenario = json.loads((SC / "03_fixed_thread_resolved.json").read_text(encoding="utf-8"))
+    scenario["pr"]["review_history"][0]["author"] = "minji"
+    path = tmp_path / "other.json"
+    path.write_text(json.dumps(scenario), encoding="utf-8")
+    model = ScriptedChatModel(script=[
+        say("", call("reply_to_thread", comment_id="c1", body="확인"),
+            call("resolve_thread", comment_id="c1", reason="고쳐짐", evidence=[])),
+        say("", SILENT), say("끝"),
+    ])
+    res = run_scenario(path, out_dir=tmp_path, model=model)
+    assert res["outbox"] == []
+
+
+def test_posted_comments_become_threads_that_close_after_fix(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", call("save_review_draft", **DRAFT, verdict="REQUEST_CHANGES")),
+        say("", call("post_review", draft_id="d1")),
+        say("게시했어요."),
+        say("", call("get_review_history")),
+        say("", call("resolve_thread", comment_id="r1", reason="바인딩 적용", evidence=["app/invoices.py:12 @d4"])),
+        say("", call("stay_silent", reason="새 문제 없음", evidence=["diff: 바인딩 적용"])),
+        say("닫았어요."),
+    ])
+    res = run_scenario(SC / "08_posted_then_fixed_resolves.json", out_dir=tmp_path, model=model)
+    assert _kinds(res) == ["review", "resolve"]
+    assert res["outbox"][0]["verdict"] == "REQUEST_CHANGES"
+    history = _record(res)["events"][1]["tool_calls"][0]["result"]
+    assert '"author": "pr-review-agent"' in history and '"id": "r1"' in history
+
+
+def test_revision_request_revises_then_posts(tmp_path):
+    fixed = {**DRAFT["comments"][0], "path": "app/payments.py", "line": 7, "suggestion": "    except Exception:\n        raise"}
+    model = ScriptedChatModel(script=[
+        say("", call("revise_draft", draft_id="d1", **DRAFT)),  # 수정 요청 전에는 고칠 수 없다
+        say("", call("save_review_draft", **DRAFT)),
+        say("", call("post_review", draft_id="d1")),
+        say("수정 요청을 받았어요."),  # 말로만 끝내면 revise_draft 를 강제한다
+        say("", call("revise_draft", draft_id="d1", summary="예외를 다시 던지세요", comments=[fixed],
+                     evidence=["app/payments.py:7 @e5"])),
+        say("", call("post_review", draft_id="d1")),
+        say("게시했어요."),
+    ])
+    res = run_scenario(SC / "09_revise_then_post.json", out_dir=tmp_path, model=model)
+    assert _kinds(res) == ["review"]
+    assert res["outbox"][0]["comments"][0]["suggestion"].endswith("raise")
+    rec = _record(res)
+    assert [h["decision"] for h in rec["events"][0]["human"]] == ["revise", "approve"]
+    assert "요청했을 때만" in rec["events"][0]["tool_calls"][0]["result"]
+    assert ({"revise_draft"}, "any") in model.bound
+
+
+def test_fixed_open_thread_is_raised_before_silence(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", SILENT),
+        say("", call("resolve_thread", comment_id="c1", reason="바인딩 적용", evidence=["app/invoices.py:12 @d4"])),
+        say("", SILENT),
+        say("닫았어요."),
+    ])
+    res = run_scenario(SC / "03_fixed_thread_resolved.json", out_dir=tmp_path, model=model)
+    assert _kinds(res) == ["resolve"] and res["decisions"][0]["action"] == "silent"
+    assert "스레드 c1" in _record(res)["events"][0]["tool_calls"][0]["result"]
+
+
+def test_same_spot_as_open_thread_is_not_drafted_again(tmp_path):
+    again = {**DRAFT, "comments": [{**SQL_COMMENT, "line": 13}]}
+    model = ScriptedChatModel(script=[
+        say("", call("save_review_draft", **again)),
+        say("", call("reply_to_thread", comment_id="c1", body="아직 f-string 그대로예요.")),
+        say("", call("stay_silent", reason="이미 지적함", evidence=["app/invoices.py 변경 없음"])),
+        say("답했어요."),
+    ])
+    res = run_scenario(SC / "10_claimed_fix_not_resolved.json", out_dir=tmp_path, model=model)
+    assert _kinds(res) == ["reply"] and res["decisions"][0]["action"] == "silent"
+    assert "스레드 c1" in _record(res)["events"][0]["tool_calls"][0]["result"]
+
+
+def test_fixed_thread_left_open_after_silence_is_forced(tmp_path):
+    model = ScriptedChatModel(script=[
+        say("", SILENT), say("", SILENT), say("보류했어요."),  # 되물어도 그냥 침묵
+        say("", call("resolve_thread", comment_id="c1", reason="바인딩 적용", evidence=["app/invoices.py:12 @d4"])),
+        say("닫았어요."),
+    ])
+    res = run_scenario(SC / "03_fixed_thread_resolved.json", out_dir=tmp_path, model=model)
+    assert _kinds(res) == ["resolve"]
+    assert ({"reply_to_thread", "resolve_thread"}, "any") in model.bound
