@@ -20,8 +20,10 @@ def _summary(res: dict) -> str:
     for d in res["decisions"]:
         extra = f" ({d['draft_id']})" if d.get("draft_id") else ""
         lines.append(f"  - {d['action']}{extra}: {d['reason']}")
-    if res["outbox"]:
-        lines.append(f"  게시됨: {len(res['outbox'])}건")
+    kinds = {"review": "리뷰 게시", "reply": "답글", "resolve": "스레드 닫음"}
+    for kind, label in kinds.items():
+        if n := sum(1 for o in res["outbox"] if o["kind"] == kind):
+            lines.append(f"  {label}: {n}건")
     return "\n".join(lines)
 
 

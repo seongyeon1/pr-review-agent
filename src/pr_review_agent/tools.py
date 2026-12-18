@@ -4,6 +4,9 @@
   - get_pr_diff, read_source_file, get_review_history
 결정 도구 (이벤트마다 정확히 하나):
   - stay_silent, save_review_draft, retract_draft
+  - revise_draft: 사람이 수정을 요청했을 때 이번 초안을 고친다
+내 스레드 관리 (승인 없이 실행, 내가 단 스레드만):
+  - reply_to_thread, resolve_thread
 외부에 영향을 주는 도구 (사람 승인 후에만 실행):
   - post_review
 """
@@ -17,6 +20,9 @@ from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
 
 from .context import EventContext
+from .source import AGENT_AUTHOR
+
+Verdict = Literal["COMMENT", "REQUEST_CHANGES"]
 
 
 class ReviewComment(BaseModel):
@@ -24,6 +30,9 @@ class ReviewComment(BaseModel):
     line: int = Field(description="새 코드 기준 라인 번호")
     severity: Literal["bug", "security", "style"] = Field(description="문제 종류")
     body: str = Field(description="리뷰 코멘트 본문. 왜 문제인지와 고치는 방법을 짧게.")
+    suggestion: str | None = Field(
+        default=None, description="이 줄을 대신할 코드. GitHub 수정 제안으로 붙는다. 고칠 코드가 분명할 때만 쓴다."
+    )
 
 
 def number_diff(diff: str) -> str:
@@ -56,21 +65,37 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
             return f"이미 이번 이벤트의 결정을 내렸습니다: {ctx.decision['action']}. 더 결정하지 마세요."
         return None
 
+    def _comments(comments: list) -> list[dict]:
+        return [c.model_dump() if isinstance(c, BaseModel) else dict(c) for c in comments]
+
+    def _duplicates(comments: list[dict]) -> list[str]:
+        """이미 낸 지적(내 open 스레드, 게시·거절된 초안)과 같은 자리의 코멘트."""
+        # shortcut: 같은 파일 ±2줄이면 같은 지적으로 본다, 줄이 크게 밀리는 push 에서는 놓친다
+        prior = [(f"스레드 {t['id']}", t) for t in ctx.source.review_history()
+                 if t["author"] == AGENT_AUTHOR and t["status"] == "open"]
+        prior += [(f"{d['status']} 초안 {i}", c) for i, d in ctx.state.pr(ctx.pr_key)["drafts"].items()
+                  if d["status"] in ("posted", "rejected") for c in d["comments"]]
+        return [f"{c['path']}:{c['line']} -> 이미 {label} ({p['path']}:{p['line']})"
+                for c in comments for label, p in prior
+                if c["path"] == p["path"] and abs(c["line"] - p["line"]) <= 2]
+
     def _old_drafts_unchecked() -> str | None:
-        """이전 pending 초안이 있으면 침묵이나 새 초안을 받기 전에 한 번만 되묻는다."""
+        """이전 pending 초안이나, 파일이 바뀐 내 open 스레드가 있으면 침묵이나 새 초안을 받기 전에 한 번만 되묻는다."""
         old = [
-            f"{draft_id}: {c['path']}:{c['line']} {c['body']}"
+            f"초안 {draft_id}: {c['path']}:{c['line']} {c['body']}"
             for draft_id, d in ctx.state.pr(ctx.pr_key)["drafts"].items()
             if d["status"] == "pending"
             for c in d["comments"]
         ]
-        if not old or ctx.asked_old_drafts:
+        threads = [f"스레드 {t['id']}: {t['path']}:{t['line']} {t['body']}" for t in ctx.unsettled_threads()]
+        if not (old or threads) or ctx.asked_old_drafts:
             return None
         ctx.asked_old_drafts = True
         return (
-            "아직 기록하지 않았습니다. 전에 만든 pending 초안이 있습니다.\n" + "\n".join(old) + "\n"
-            "이번 push로 이 문제가 고쳐졌으면 retract_draft 를 호출하세요. 해결됐다는 내용은 새 초안으로 만들지 않습니다. "
-            "문제가 그대로 남아 있으면 방금 호출한 도구를 다시 호출하세요."
+            "아직 기록하지 않았습니다. 먼저 정리할 것이 있습니다.\n" + "\n".join(old + threads) + "\n"
+            "초안의 문제가 이번 push로 고쳐졌으면 retract_draft 를 호출하세요. 해결됐다는 내용은 새 초안으로 만들지 않습니다. "
+            "스레드는 파일이 바뀌었으니, 원문으로 고쳐진 것을 확인했으면 resolve_thread 로 닫으세요. "
+            "그대로 남아 있으면 방금 호출한 도구를 다시 호출하세요."
         )
 
     # ---------------- 읽기 도구 ----------------
@@ -109,20 +134,30 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
         return _log("stay_silent", {"reason": reason, "evidence": evidence}, "기록했습니다. 아무것도 게시하지 않습니다.")
 
     @tool
-    def save_review_draft(summary: str, comments: list[ReviewComment], evidence: list[str]) -> str:
+    def save_review_draft(
+        summary: str, comments: list[ReviewComment], evidence: list[str], verdict: Verdict = "COMMENT"
+    ) -> str:
         """근거가 붙은 리뷰 초안을 저장하고 draft_id를 돌려준다. 저장만 하고 게시하지 않는다.
 
+        summary 는 리뷰 본문이다. 무엇이 왜 문제이고 어떻게 고치면 되는지 읽는 순서대로 2~4문장으로 쓴다.
+        verdict 는 머지 전에 꼭 고쳐야 하는 장애·보안 문제면 REQUEST_CHANGES, 아니면 COMMENT.
         저장한 뒤 게시하려면 post_review(draft_id)를 호출해 사람 승인을 받는다.
         """
         # 초안을 거둔 뒤에는 이번 push의 다른 새 문제를 이어서 낼 수 있다
         retracted = ctx.decision is not None and ctx.decision["action"] == "retract"
         if msg := (None if retracted else _already_decided()) or _old_drafts_unchecked():
             return _log("save_review_draft", {"summary": summary}, msg)
+        if dup := _duplicates(_comments(comments)):
+            return _log("save_review_draft", {"summary": summary}, (
+                "저장하지 않았습니다. 이미 낸 지적과 같은 자리입니다.\n" + "\n".join(dup) + "\n"
+                "내 open 스레드의 문제가 그대로면 reply_to_thread 로 아직 남아 있다고 답하세요. "
+                "거절된 지적은 다시 내지 않습니다. 다른 새 문제가 없으면 stay_silent 를 호출하세요."))
         head = ctx.event.get("head_sha")
         draft = {
             "summary": summary,
-            "comments": [c.model_dump() if isinstance(c, BaseModel) else dict(c) for c in comments],
+            "comments": _comments(comments),
             "evidence": evidence,
+            "verdict": verdict,
             "head_sha": head,
             "event_id": ctx.event.get("id"),
         }
@@ -130,6 +165,54 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
         ctx.decision = {"action": "draft", "draft_id": draft_id, "reason": summary, "evidence": evidence}
         ctx.recorder.decide("draft", summary, evidence, draft_id=draft_id, draft=draft)
         return _log("save_review_draft", {"summary": summary, "n_comments": len(comments)}, f"초안 {draft_id} 저장")
+
+    @tool
+    def revise_draft(
+        draft_id: str, summary: str, comments: list[ReviewComment], evidence: list[str], verdict: Verdict = "COMMENT"
+    ) -> str:
+        """사람이 게시 대신 수정을 요청했을 때, 이번 이벤트의 초안을 요청대로 고친다. 고친 뒤 post_review 를 다시 호출한다."""
+        if ctx.revision_request is None or not ctx.can_post(draft_id):
+            return _log("revise_draft", {"draft_id": draft_id}, "사람이 이번 초안의 수정을 요청했을 때만 고칠 수 있습니다")
+        draft = ctx.state.get_draft(ctx.pr_key, draft_id)
+        draft.update(summary=summary, comments=_comments(comments), evidence=evidence, verdict=verdict)
+        draft.setdefault("history", []).append({"status": "revised", "note": ctx.revision_request})
+        ctx.revision_request = None
+        ctx.decision.update(reason=summary, evidence=evidence)
+        ctx.recorder.decide("draft", summary, evidence, draft_id=draft_id, draft=draft)
+        return _log("revise_draft", {"draft_id": draft_id, "n_comments": len(comments)}, f"{draft_id} 수정. 이제 post_review 를 다시 호출하세요.")
+
+    # ---------------- 내 스레드 관리 (승인 없이) ----------------
+    def _own_thread(comment_id: str) -> dict | str:
+        thread = ctx.source.thread(comment_id)
+        if thread is None:
+            return f"{comment_id} 스레드가 없습니다"
+        if thread["author"] != AGENT_AUTHOR:
+            return f"{comment_id} 는 내가 단 스레드가 아니라 건드릴 수 없습니다"
+        return thread
+
+    @tool
+    def reply_to_thread(comment_id: str, body: str) -> str:
+        """내가 단 리뷰 스레드에 짧은 답글을 단다 (예: 작성자의 '수정했어요'에 확인 답장). 사람 승인 없이 바로 게시된다."""
+        thread = _own_thread(comment_id)
+        if isinstance(thread, str):
+            return _log("reply_to_thread", {"comment_id": comment_id}, thread)
+        ctx.touched_threads.add(comment_id)
+        return _log("reply_to_thread", {"comment_id": comment_id, "body": body}, ctx.source.reply(comment_id, body))
+
+    @tool
+    def resolve_thread(comment_id: str, reason: str, evidence: list[str]) -> str:
+        """내가 단 리뷰 스레드의 문제가 고쳐진 것을 원문으로 확인했을 때 스레드를 닫는다. 사람 승인 없이 바로 반영된다."""
+        thread = _own_thread(comment_id)
+        if isinstance(thread, str):
+            return _log("resolve_thread", {"comment_id": comment_id}, thread)
+        if thread["status"] != "open":
+            return _log("resolve_thread", {"comment_id": comment_id}, f"{comment_id} 는 이미 {thread['status']} 입니다")
+        if ctx.unchanged({thread["path"]}, thread.get("sha")):
+            return _log("resolve_thread", {"comment_id": comment_id, "reason": reason}, (
+                f"닫지 않았습니다. {thread['path']} 는 코멘트를 단 뒤 바뀌지 않아 문제가 그대로 남아 있습니다."))
+        ctx.touched_threads.add(comment_id)
+        ref = ctx.source.resolve(comment_id, ctx.event.get("head_sha"))
+        return _log("resolve_thread", {"comment_id": comment_id, "reason": reason, "evidence": evidence}, ref)
 
     @tool
     def retract_draft(draft_id: str, reason: str, evidence: list[str]) -> str:
@@ -142,9 +225,8 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
         if draft["status"] != "pending":
             return _log("retract_draft", {"draft_id": draft_id}, f"{draft_id} 는 이미 {draft['status']} 상태라 거둘 수 없습니다")
         # shortcut: 지적한 파일만 비교한다, 다른 파일에서 고친 경우까지 거두려면 판단 근거를 더 받아야 한다
-        head = ctx.event.get("head_sha")
         paths = {c["path"] for c in draft["comments"]}
-        if paths and all(ctx.source.file_at(p, head) == ctx.source.file_at(p, draft["head_sha"]) for p in paths):
+        if ctx.unchanged(paths, draft["head_sha"]):
             return _log("retract_draft", {"draft_id": draft_id, "reason": reason}, (
                 f"거두지 않았습니다. {', '.join(sorted(paths))} 는 초안을 만든 뒤 바뀌지 않아 문제가 그대로 남아 있습니다. "
                 f"{draft_id} 는 그대로 두고, 다른 새 문제가 없으면 stay_silent 를 호출하세요."))
@@ -171,10 +253,14 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
         stay_silent,
         save_review_draft,
         retract_draft,
+        revise_draft,
+        reply_to_thread,
+        resolve_thread,
         post_review,
     ]
 
 
 READ_TOOLS = {"get_pr_diff", "read_source_file", "get_review_history"}
 DECISION_TOOLS = {"stay_silent", "save_review_draft", "retract_draft"}
+THREAD_TOOLS = {"reply_to_thread", "resolve_thread"}
 APPROVAL_TOOLS = {"post_review"}

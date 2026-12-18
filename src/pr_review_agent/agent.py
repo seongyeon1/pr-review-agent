@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from deepagents import create_deep_agent
+from deepagents import ProviderProfile, create_deep_agent, register_provider_profile
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.memory import InMemorySaver
@@ -13,6 +13,10 @@ from .context import EventContext
 from .tools import make_tools
 
 DEFAULT_MODEL = "anthropic:claude-sonnet-4-6"
+
+# 클라이언트 기본 타임아웃이 없어(None) 응답이 오지 않으면 재생이 영원히 멈춘다
+for _provider in ("anthropic", "upstage"):
+    register_provider_profile(_provider, ProviderProfile(init_kwargs={"timeout": 120, "max_retries": 2}))
 
 SYSTEM_PROMPT = """너는 한 사람을 위한 PR 리뷰 비서다. 사용자가 매번 묻지 않아도, 리뷰가 걸린 PR에
 새 이벤트(push, 코멘트)가 오면 스스로 확인하고 정말 필요할 때만 다음 단계를 준비한다.
@@ -33,7 +37,19 @@ SYSTEM_PROMPT = """너는 한 사람을 위한 PR 리뷰 비서다. 사용자가
 - 선호에 맞는 새 문제가 있을 때만 save_review_draft 로 초안을 만든다.
   - 코멘트마다 path, line, severity 를 정확히 적고, evidence 에 'path:line @sha' 형식 근거를 넣는다.
   - 초안을 저장한 뒤 post_review(draft_id) 를 호출해 게시 승인을 요청한다. 게시는 사람 승인 뒤에만 실행된다.
-  - 승인이 거절되면 다시 게시를 시도하지 말고 끝낸다.
+  - summary 는 리뷰 본문이다. 무엇이 왜 문제이고 어떻게 고치는지 읽는 순서대로 짧게 쓴다.
+  - 머지 전에 꼭 고쳐야 하는 장애·보안 문제면 verdict 를 REQUEST_CHANGES, 아니면 COMMENT 로 한다.
+  - 고칠 코드가 분명하면 코멘트에 suggestion(그 줄을 대신할 코드)을 붙인다.
+  - 사용자가 수정을 요청하면 revise_draft 로 요청대로 고친 뒤 post_review 를 다시 호출한다.
+  - 그냥 거절되면 다시 게시를 시도하지 말고 끝낸다.
+
+## 내 리뷰 스레드 관리 (승인 없이 해도 된다)
+- get_review_history 의 review_comments 중 author 가 pr-review-agent 인 open 스레드는 내가 단 지적이다.
+- 그 문제가 고쳐졌는지 diff 나 원문으로 확인하고, 고쳐졌으면 resolve_thread 로 닫는다. 작성자가 고쳤다고 말만 하면 닫지 않는다.
+- 작성자가 내 스레드에 답글을 달았으면 reply_to_thread 로 확인 결과를 한두 문장으로 답한다.
+- 내 스레드의 문제가 아직 남아 있으면 새 초안을 만들지 않고 그 스레드에 답글로 알린다.
+- 다른 사람이 단 스레드에는 쓰지 않는다.
+- 스레드를 정리했어도 결정 도구는 따로 하나 호출한다. 새 문제가 없으면 stay_silent.
 
 ## 형식
 - 이벤트마다 결정 도구(stay_silent, save_review_draft, retract_draft) 중 정확히 하나를 호출한다.

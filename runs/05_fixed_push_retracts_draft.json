@@ -1,6 +1,6 @@
 {
   "scenario": "05_fixed_push_retracts_draft",
-  "started_at": "2026-12-18T02:11:53.897075+00:00",
+  "started_at": "2026-12-18T04:54:35.343006+00:00",
   "profile": {
     "name": "성연",
     "role": "백엔드 개발자",
@@ -29,32 +29,23 @@
           "result": "{\"review_comments\": [], \"my_drafts\": {\"d1\": {\"status\": \"pending\", \"head_sha\": \"f5\", \"event_id\": \"evt-500\", \"summary\": \"만료된 토큰도 통과하는 보안 문제\", \"comments\": [{\"path\": \"app/auth.py\", \"line\": 7, \"severity\": \"security\", \"body\": \"verify_exp=False 라서 만료된 토큰으로도 인증돼요. 옵션을 빼 주세요.\"}], \"evidence\": [\"app/auth.py:7 @f5\"]}}, \"last_processed_head_sha\": \"f5\"}"
         },
         {
-          "tool": "read_source_file",
-          "args": {
-            "path": "app/auth.py",
-            "sha": "g7"
-          },
-          "result": "   1| import jwt\n   2| \n   3| SECRET = load_secret()\n   4| \n   5| \n   6| def verify(token: str) -> dict:\n   7|     claims = jwt.decode(token, SECRET, algorithms=[\"HS256\"])\n   8|     if \"sub\" not in claims:\n   9|         raise PermissionError(\"no subject\")\n  10|     return claims"
-        },
-        {
           "tool": "retract_draft",
           "args": {
             "draft_id": "d1",
-            "reason": "이전 push(f5)의 verify_exp=False 문제가 이번 push(g7)에서 수정되어 초안이 더 이상 맞지 않는다. "
+            "reason": "이전 지적(verify_exp=False)은 이번 push에서 options 제거로 해결됨. 새 보안·장애 문제는 없음."
           },
           "result": "d1 거둠"
         }
       ],
       "decision": {
         "action": "retract",
-        "reason": "이전 push(f5)의 verify_exp=False 문제가 이번 push(g7)에서 수정되어 초안이 더 이상 맞지 않는다. ",
+        "reason": "이전 지적(verify_exp=False)은 이번 push에서 options 제거로 해결됨. 새 보안·장애 문제는 없음.",
         "evidence": [
-          "diff g7: app/auth.py:7 옵션에서 verify_exp=False 제거 → jwt.decode(token, SECRET, algorithms=['HS256'])로 변경",
-          "review history d1: verify_exp=False 지적 (f5 기준)"
+          "app/auth.py:7 @g7: options={'verify_exp': False} 제거로 만료 검증 복구됨"
         ],
         "draft_id": "d1"
       },
-      "human": null
+      "human": []
     }
   ],
   "title": "전에 만든 초안이 새 push로 맞지 않게 되면 거둔다 (정정)",
@@ -87,7 +78,7 @@
             "history": [
               {
                 "status": "retracted",
-                "note": "이전 push(f5)의 verify_exp=False 문제가 이번 push(g7)에서 수정되어 초안이 더 이상 맞지 않는다. "
+                "note": "이전 지적(verify_exp=False)은 이번 push에서 options 제거로 해결됨. 새 보안·장애 문제는 없음."
               }
             ]
           }
@@ -96,5 +87,6 @@
     }
   },
   "outbox": [],
-  "finished_at": "2026-12-18T02:11:57.225251+00:00"
+  "final_review_history": [],
+  "finished_at": "2026-12-18T04:54:41.481140+00:00"
 }
