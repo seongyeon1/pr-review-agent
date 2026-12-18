@@ -1,5 +1,3 @@
-"""pr-review-agent 실제 연동 확인용 파일. 머지하지 않습니다."""
-
 from app import gateway
 
 
