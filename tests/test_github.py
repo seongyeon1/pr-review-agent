@@ -7,7 +7,7 @@ import urllib.error
 import pytest
 from scripted_model import ScriptedChatModel, call, say
 
-from pr_review_agent.github import AGENT_MARKER, GitHubPRSource, next_event, parse_pr_ref
+from pr_review_agent.github import AGENT_MARKER, GitHubPRSource, fit_suggestion, next_event, parse_pr_ref
 from pr_review_agent.profile import UserProfile
 from pr_review_agent.recorder import RunRecorder
 from pr_review_agent.runner import run_events, scenario_decider
@@ -163,3 +163,46 @@ def test_fixed_thread_is_resolved_on_github(tmp_path):
     assert reply["body"] == f"확인했어요.\n\n{AGENT_MARKER}"
     (mutation,) = [c[2] for c in gh.calls if c[2] and "resolveReviewThread" in c[2].get("query", "")]
     assert mutation["variables"] == {"id": "T1"}
+
+
+def test_multi_line_suggestion_covers_its_range():
+    gh = FakeGitHub()
+    gh.post_review({"summary": "본문", "comments": [
+        {"path": "app.py", "line": 9, "start_line": 7, "body": "예외", "suggestion": "    except E:\n        raise"},
+        {"path": "app.py", "line": 2, "start_line": None, "body": "한 줄"},
+    ]})
+    (payload,) = gh.posted("/reviews")
+    ranged, single = payload["comments"]
+    assert (ranged["start_line"], ranged["line"], ranged["start_side"]) == (7, 9, "RIGHT")
+    assert "start_line" not in single
+
+
+PAY = ["from app import gateway", "", "", "def charge(order):", "    try:", "        gateway.charge(order)",
+       "    except Exception:", "        pass", "    order.mark_paid()"]
+
+
+def _c(line, suggestion, start=None):
+    return {"path": "p.py", "line": line, "start_line": start, "body": "b", "suggestion": suggestion}
+
+
+def test_whole_function_suggestion_on_one_line_is_widened_to_the_function():
+    sug = "def charge(order):\n    try:\n        gateway.charge(order)\n    except Exception:\n        return\n    order.mark_paid()"
+    assert fit_suggestion(_c(7, sug), PAY) == (4, 9, True)
+
+
+def test_suggestion_that_cannot_be_anchored_is_not_applicable():
+    assert fit_suggestion(_c(7, "    except Exception:\n        raise"), PAY) == (None, 7, False)
+
+
+def test_single_line_and_explicit_ranges_are_kept():
+    assert fit_suggestion(_c(8, "        raise"), PAY) == (None, 8, True)
+    assert fit_suggestion(_c(8, "    except E:\n        raise", start=7), PAY) == (7, 8, True)
+
+
+def test_unanchored_suggestion_is_posted_as_plain_code():
+    from pr_review_agent.github import comment_body
+    assert comment_body("b", "x = 1", applicable=False) == f"b\n\n수정 예시:\n\n```\nx = 1\n```\n\n{AGENT_MARKER}"
+
+
+def test_blank_edge_lines_are_never_used_as_anchors():
+    assert fit_suggestion(_c(7, "\n    except Exception:\n        raise"), PAY) == (None, 7, False)

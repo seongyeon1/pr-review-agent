@@ -59,9 +59,39 @@ def _number(text: str) -> str:
     return "\n".join(f"{i + 1:4d}| {line}" for i, line in enumerate(text.splitlines()))
 
 
-def comment_body(body: str, suggestion: str | None = None) -> str:
-    text = body + (f"\n\n```suggestion\n{suggestion}\n```" if suggestion else "")
+def comment_body(body: str, suggestion: str | None = None, applicable: bool = True) -> str:
+    fence = "suggestion" if applicable else ""
+    label = "" if applicable else "\n\n수정 예시:"
+    text = body + (f"{label}\n\n```{fence}\n{suggestion}\n```" if suggestion else "")
     return f"{text}\n\n{AGENT_MARKER}"
+
+
+def fit_suggestion(c: dict[str, Any], file_lines: list[str]) -> tuple[int | None, int, bool]:
+    """수정 제안이 대신할 범위 (start_line, line, 그대로 적용해도 되는지).
+
+    GitHub 는 제안으로 범위를 통째로 바꾼다. 모델이 한 줄에 함수 전체를 제안하면 적용할 때 코드가 겹치므로,
+    제안의 첫 줄과 마지막 줄이 파일의 같은 줄에 맞으면 범위를 넓히고, 맞지 않으면 적용 가능한 제안으로 올리지 않는다.
+    """
+    start, line, sug = c.get("start_line"), c["line"], c.get("suggestion")
+    if not sug or (start and start < line) or len(sug.splitlines()) == 1:
+        return (start if start and start < line else None), line, True
+    first, last = sug.splitlines()[0].rstrip(), sug.splitlines()[-1].rstrip()
+    if not first.strip() or not last.strip():  # 빈 줄은 어디에나 맞아 범위를 잘못 잡는다
+        return None, line, False
+    a = next((i for i in range(line, 0, -1) if file_lines[i - 1].rstrip() == first), None)
+    b = next((i for i in range(line, len(file_lines) + 1) if file_lines[i - 1].rstrip() == last), None)
+    if a is None or b is None:
+        return None, line, False
+    return (a if a < b else None), b, True
+
+
+def _line_comment(c: dict[str, Any], file_lines: list[str]) -> dict[str, Any]:
+    start, line, applicable = fit_suggestion(c, file_lines)
+    out = {"path": c["path"], "line": line, "side": "RIGHT",
+           "body": comment_body(c["body"], c.get("suggestion"), applicable)}
+    if start:
+        out.update(start_line=start, start_side="RIGHT")
+    return out
 
 
 class GitHubPRSource:
@@ -129,6 +159,10 @@ class GitHubPRSource:
                 self._files[(path, sha)] = f"({sha} 에 {path} 파일이 없습니다)"
         return self._files[(path, sha)]
 
+    def _lines(self, path: str, sha: str) -> list[str]:
+        """file_at 이 붙인 라인 번호를 뗀 원문 줄."""
+        return [ln.split("| ", 1)[1] if "| " in ln else "" for ln in self.file_at(path, sha).splitlines()]
+
     def review_history(self) -> list[dict[str, Any]]:
         if self._threads is None:
             data = self._graphql(THREADS_QUERY, {"owner": self.owner, "repo": self.repo, "number": self.number})
@@ -168,8 +202,8 @@ class GitHubPRSource:
             "commit_id": review.get("head_sha") or self.head_sha,
             "event": review.get("verdict", "COMMENT"),
             "body": comment_body(review.get("summary", "")),
-            "comments": [{"path": c["path"], "line": c["line"], "side": "RIGHT",
-                          "body": comment_body(c["body"], c.get("suggestion"))} for c in comments],
+            "comments": [_line_comment(c, self._lines(c["path"], review.get("head_sha") or self.head_sha))
+                         for c in comments],
         }
         folded = "\n".join(f"- `{c['path']}:{c['line']}` {c['body']}" for c in comments)
         # 422 가 오면 차례로 물러선다: 자기 PR 이면 REQUEST_CHANGES 를 못 걸고, diff 밖의 줄이면 라인 코멘트를 못 단다

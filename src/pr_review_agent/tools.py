@@ -31,7 +31,12 @@ class ReviewComment(BaseModel):
     severity: Literal["bug", "security", "style"] = Field(description="문제 종류")
     body: str = Field(description="리뷰 코멘트 본문. 왜 문제인지와 고치는 방법을 짧게.")
     suggestion: str | None = Field(
-        default=None, description="이 줄을 대신할 코드. GitHub 수정 제안으로 붙는다. 고칠 코드가 분명할 때만 쓴다."
+        default=None,
+        description="line 한 줄(start_line 이 있으면 start_line~line 범위)을 통째로 대신할 코드. "
+        "GitHub 수정 제안으로 붙어 그대로 적용되므로, 범위 밖의 줄을 넣지 않는다. 고칠 코드가 분명할 때만 쓴다.",
+    )
+    start_line: int | None = Field(
+        default=None, description="suggestion 이 여러 줄을 바꿀 때 바꿀 범위의 첫 줄 번호. 이때 line 은 범위의 마지막 줄."
     )
 
 
