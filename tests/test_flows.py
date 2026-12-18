@@ -215,7 +215,8 @@ def test_fixed_thread_is_answered_and_resolved(tmp_path):
         say("닫았어요."),
     ])
     res = run_scenario(SC / "03_fixed_thread_resolved.json", out_dir=tmp_path, model=model)
-    assert _kinds(res) == ["reply", "resolve"]
+    # 한 응답의 도구 호출은 동시에 실행돼 순서가 바뀔 수 있다
+    assert sorted(_kinds(res)) == ["reply", "resolve"]
     assert res["decisions"][0]["action"] == "silent"
     assert _record(res)["final_review_history"][0]["status"] == "resolved"
 

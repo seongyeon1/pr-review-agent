@@ -79,6 +79,8 @@ pr-review-agent review owner/repo#12        # 또는 PR URL
 
 시나리오는 `scripts/make_scenarios.py`에서 만듭니다.
 
+`runs/`에 올린 실행 기록 11건(06은 두 프로필)은 Upstage Solar로 재생한 결과이고, 모두 위 기대 행동과 같게 나왔습니다.
+
 ## 구조
 
 ```
