@@ -5,5 +5,5 @@ from app.db import get_conn
 
 def search_invoices(user_id: str, keyword: str):
     conn = get_conn()
-    query = f"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'"
-    return conn.execute(query).fetchall()
+    query = "SELECT id, amount FROM invoices WHERE user_id = ? AND memo LIKE ?"
+    return conn.execute(query, (user_id, f"%{keyword}%")).fetchall()
