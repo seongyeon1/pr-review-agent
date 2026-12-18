@@ -183,10 +183,24 @@ def run_scenario(
     recorder = RunRecorder(name, profile.to_dict())
     recorder.record["title"] = scenario.get("title")
     recorder.record["expect"] = scenario.get("expect")
-    ctx = EventContext(profile=profile, source=source, state=state, recorder=recorder)
+    return run_events(name, scenario["events"], source, state, recorder, profile,
+                      scenario_decider(decision_mode), out_dir, model)
 
-    decide = scenario_decider(decision_mode)
-    decisions = [process_event(ctx, ev, decide, model=model, run_name=f"{name}:{ev['id']}") for ev in scenario["events"]]
+
+def run_events(
+    name: str,
+    events: list[dict[str, Any]],
+    source: Any,
+    state: StateStore,
+    recorder: RunRecorder,
+    profile: UserProfile,
+    decide: DecideFn,
+    out_dir: str | Path,
+    model: str | BaseChatModel | None = None,
+) -> dict[str, Any]:
+    """이벤트를 차례로 처리하고 실행 기록을 쓴다. source 는 FixturePRSource 또는 GitHubPRSource."""
+    ctx = EventContext(profile=profile, source=source, state=state, recorder=recorder)
+    decisions = [process_event(ctx, ev, decide, model=model, run_name=f"{name}:{ev['id']}") for ev in events]
 
     recorder.record["final_state"] = state.data
     recorder.record["outbox"] = source.outbox
