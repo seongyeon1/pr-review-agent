@@ -16,6 +16,7 @@ from .profile import UserProfile, load_profile
 from .recorder import RunRecorder
 from .source import FixturePRSource
 from .state import StateStore
+from .tools import DECISION_TOOLS
 
 # (event, action_request) -> {"type": "approve"} | {"type": "reject", "message": "..."}
 DecideFn = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
@@ -47,14 +48,14 @@ def _interrupts(result: Any) -> list[Any]:
     return list(getattr(result, "interrupts", []) or [])
 
 
-def _missing_step(ctx: EventContext) -> str | None:
-    """모델이 말로만 끝낸 경우, 아직 호출하지 않은 도구를 알려준다."""
+def _missing_step(ctx: EventContext) -> tuple[str, set[str]] | None:
+    """모델이 말로만 끝낸 경우, 아직 호출하지 않은 도구와 그 안내를 돌려준다."""
     if ctx.decision is None:
         return ("아직 결정 도구를 호출하지 않아 아무것도 기록되지 않았습니다. "
-                "stay_silent, save_review_draft, retract_draft 중 하나를 지금 호출하세요.")
+                "stay_silent, save_review_draft, retract_draft 중 하나를 지금 호출하세요."), DECISION_TOOLS
     if ctx.can_post(ctx.decision.get("draft_id")):
         return (f"초안 {ctx.decision['draft_id']} 의 게시 승인이 아직 요청되지 않았습니다. "
-                f"post_review(draft_id=\"{ctx.decision['draft_id']}\") 를 지금 호출하세요.")
+                f"post_review(draft_id=\"{ctx.decision['draft_id']}\") 를 지금 호출하세요."), {"post_review"}
     return None
 
 
@@ -67,6 +68,7 @@ def process_event(
 ) -> dict[str, Any]:
     ctx.event = event
     ctx.decision = None
+    ctx.asked_old_drafts = False
     ctx.recorder.start_event(event)
 
     # 1) 같은 이벤트가 다시 온 경우: LLM 없이 침묵
@@ -94,7 +96,8 @@ def process_event(
             if missing is None or nudges == 2:
                 break
             nudges += 1
-            result = agent.invoke({"messages": [{"role": "user", "content": missing}]}, config)
+            text, ctx.force_tools = missing
+            result = agent.invoke({"messages": [{"role": "user", "content": text}]}, config)
             continue
         value = pending[0].value
         decisions = []

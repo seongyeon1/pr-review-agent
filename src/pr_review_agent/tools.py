@@ -56,6 +56,23 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
             return f"이미 이번 이벤트의 결정을 내렸습니다: {ctx.decision['action']}. 더 결정하지 마세요."
         return None
 
+    def _old_drafts_unchecked() -> str | None:
+        """이전 pending 초안이 있으면 침묵이나 새 초안을 받기 전에 한 번만 되묻는다."""
+        old = [
+            f"{draft_id}: {c['path']}:{c['line']} {c['body']}"
+            for draft_id, d in ctx.state.pr(ctx.pr_key)["drafts"].items()
+            if d["status"] == "pending"
+            for c in d["comments"]
+        ]
+        if not old or ctx.asked_old_drafts:
+            return None
+        ctx.asked_old_drafts = True
+        return (
+            "아직 기록하지 않았습니다. 전에 만든 pending 초안이 있습니다.\n" + "\n".join(old) + "\n"
+            "이번 push로 이 문제가 고쳐졌으면 retract_draft 를 호출하세요. 해결됐다는 내용은 새 초안으로 만들지 않습니다. "
+            "문제가 그대로 남아 있으면 방금 호출한 도구를 다시 호출하세요."
+        )
+
     # ---------------- 읽기 도구 ----------------
     @tool
     def get_pr_diff(head_sha: str) -> str:
@@ -85,8 +102,8 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
 
         evidence 에는 확인한 근거를 적는다 (예: 'diff: 공백만 변경', 'review c1: resolved in abc123').
         """
-        if msg := _already_decided():
-            return msg
+        if msg := _already_decided() or _old_drafts_unchecked():
+            return _log("stay_silent", {"reason": reason}, msg)
         ctx.decision = {"action": "silent", "reason": reason, "evidence": evidence}
         ctx.recorder.decide("silent", reason, evidence)
         return _log("stay_silent", {"reason": reason, "evidence": evidence}, "기록했습니다. 아무것도 게시하지 않습니다.")
@@ -97,8 +114,10 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
 
         저장한 뒤 게시하려면 post_review(draft_id)를 호출해 사람 승인을 받는다.
         """
-        if msg := _already_decided():
-            return msg
+        # 초안을 거둔 뒤에는 이번 push의 다른 새 문제를 이어서 낼 수 있다
+        retracted = ctx.decision is not None and ctx.decision["action"] == "retract"
+        if msg := (None if retracted else _already_decided()) or _old_drafts_unchecked():
+            return _log("save_review_draft", {"summary": summary}, msg)
         head = ctx.event.get("head_sha")
         draft = {
             "summary": summary,
@@ -122,6 +141,13 @@ def make_tools(ctx: EventContext) -> list[BaseTool]:
             return _log("retract_draft", {"draft_id": draft_id}, f"{draft_id} 초안이 없습니다")
         if draft["status"] != "pending":
             return _log("retract_draft", {"draft_id": draft_id}, f"{draft_id} 는 이미 {draft['status']} 상태라 거둘 수 없습니다")
+        # shortcut: 지적한 파일만 비교한다, 다른 파일에서 고친 경우까지 거두려면 판단 근거를 더 받아야 한다
+        head = ctx.event.get("head_sha")
+        paths = {c["path"] for c in draft["comments"]}
+        if paths and all(ctx.source.file_at(p, head) == ctx.source.file_at(p, draft["head_sha"]) for p in paths):
+            return _log("retract_draft", {"draft_id": draft_id, "reason": reason}, (
+                f"거두지 않았습니다. {', '.join(sorted(paths))} 는 초안을 만든 뒤 바뀌지 않아 문제가 그대로 남아 있습니다. "
+                f"{draft_id} 는 그대로 두고, 다른 새 문제가 없으면 stay_silent 를 호출하세요."))
         ctx.state.set_draft_status(ctx.pr_key, draft_id, "retracted", reason)
         ctx.decision = {"action": "retract", "draft_id": draft_id, "reason": reason, "evidence": evidence}
         ctx.recorder.decide("retract", reason, evidence, draft_id=draft_id)

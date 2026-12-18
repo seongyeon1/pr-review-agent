@@ -20,6 +20,10 @@ class EventContext:
     event: dict[str, Any] = field(default_factory=dict)
     # 이번 이벤트에서 에이전트가 내린 결정 (silent | draft | retract)
     decision: dict[str, Any] | None = None
+    # 이전 pending 초안을 어떻게 할지 이번 이벤트에서 이미 되물었는지
+    asked_old_drafts: bool = False
+    # 다음 모델 호출 한 번은 이 도구들 중 하나를 반드시 호출하게 한다 (재요청용)
+    force_tools: set[str] | None = None
 
     @property
     def pr_key(self) -> str:

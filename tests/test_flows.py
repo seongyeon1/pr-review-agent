@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from pr_review_agent.runner import run_scenario
 from pr_review_agent.tools import number_diff
 from scripted_model import ScriptedChatModel, call, say
@@ -102,6 +104,10 @@ def test_missing_decision_is_asked_again(tmp_path):
     model = ScriptedChatModel(script=[say("조용히 넘어갑니다."), say("", SILENT), say("보류했어요.")])
     res = run_scenario(SC / "02_format_only_silent.json", out_dir=tmp_path, model=model)
     assert res["decisions"][0]["action"] == "silent"
+    # 재요청한 호출만 결정 도구로 좁혀 강제하고, 마무리 호출은 풀어 준다
+    first, nudged, final = model.bound
+    assert first[1] is None and nudged == ({"stay_silent", "save_review_draft", "retract_draft"}, "any")
+    assert final[1] is None and final[0] == first[0]
 
 
 def test_undecided_event_is_not_marked_processed(tmp_path):
@@ -121,6 +127,7 @@ def test_draft_without_post_is_asked_to_request_approval(tmp_path):
     ])
     res = run_scenario(SC / "01_new_risk_approved.json", out_dir=tmp_path, model=model)
     assert len(res["outbox"]) == 1
+    assert model.bound[2] == ({"post_review"}, "any")
 
 
 def test_stale_draft_never_reaches_approval(tmp_path):
@@ -148,3 +155,48 @@ def test_diff_lines_carry_new_file_numbers():
     scenario = json.loads((SC / "01_new_risk_approved.json").read_text(encoding="utf-8"))
     query = next(ln for ln in number_diff(scenario["pr"]["pushes"]["b2"]["diff"]).splitlines() if "query = f" in ln)
     assert query.split()[0] == "12"
+
+
+RETRACT = call("retract_draft", draft_id="d1", reason="수정됨", evidence=["app/auth.py:7 @g7"])
+OLD_FIXED = {"summary": "만료 토큰 문제 해결 확인", "evidence": ["app/auth.py:7 @g7"],
+             "comments": [{"path": "app/auth.py", "line": 7, "severity": "security", "body": "해결됐어요."}]}
+
+
+@pytest.mark.parametrize("first", [SILENT, call("save_review_draft", **OLD_FIXED)])
+def test_old_pending_draft_is_checked_before_deciding(tmp_path, first):
+    model = ScriptedChatModel(script=[say("", first), say("", RETRACT), say("거뒀어요.")])
+    res = run_scenario(SC / "05_fixed_push_retracts_draft.json", out_dir=tmp_path, model=model)
+    drafts = _record(res)["final_state"]["prs"]["brain/billing-api#44"]["drafts"]
+    assert res["decisions"][0]["action"] == "retract"
+    assert {k: v["status"] for k, v in drafts.items()} == {"d1": "retracted"}
+
+
+def test_still_valid_old_draft_can_stay_pending(tmp_path):
+    model = ScriptedChatModel(script=[say("", SILENT), say("", SILENT), say("보류했어요.")])
+    res = run_scenario(SC / "05_fixed_push_retracts_draft.json", out_dir=tmp_path, model=model)
+    assert res["decisions"][0]["action"] == "silent"
+
+
+def test_new_problem_can_be_drafted_after_retract(tmp_path):
+    new = {"summary": "새 문제", "evidence": ["app/auth.py:8 @g7"],
+           "comments": [{"path": "app/auth.py", "line": 8, "severity": "bug", "body": "다른 문제"}]}
+    model = ScriptedChatModel(script=[
+        say("", RETRACT), say("", call("save_review_draft", **new)), say("", call("post_review", draft_id="d2")), say("끝"),
+    ])
+    res = run_scenario(SC / "05_fixed_push_retracts_draft.json", "approve", out_dir=tmp_path, model=model)
+    assert [p["draft_id"] for p in res["outbox"]] == ["d2"]
+    drafts = _record(res)["final_state"]["prs"]["brain/billing-api#44"]["drafts"]
+    assert drafts["d1"]["status"] == "retracted" and drafts["d2"]["status"] == "posted"
+
+
+def test_unfixed_draft_cannot_be_retracted(tmp_path):
+    scenario = json.loads((SC / "05_fixed_push_retracts_draft.json").read_text(encoding="utf-8"))
+    files = scenario["pr"]["files"]
+    files["g7"] = {**files["f5"], "docs/auth.md": "# Auth\n"}
+    path = tmp_path / "unfixed.json"
+    path.write_text(json.dumps(scenario), encoding="utf-8")
+    model = ScriptedChatModel(script=[say("", RETRACT), say("", SILENT), say("", SILENT), say("보류했어요.")])
+    res = run_scenario(path, out_dir=tmp_path, model=model)
+    drafts = _record(res)["final_state"]["prs"]["brain/billing-api#44"]["drafts"]
+    assert res["decisions"][0]["action"] == "silent"
+    assert drafts["d1"]["status"] == "pending"

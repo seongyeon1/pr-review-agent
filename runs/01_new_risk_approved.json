@@ -1,6 +1,6 @@
 {
   "scenario": "01_new_risk_approved",
-  "started_at": "2026-12-17T14:56:22.296614+00:00",
+  "started_at": "2026-12-18T02:11:34.450042+00:00",
   "profile": {
     "name": "성연",
     "role": "백엔드 개발자",
@@ -20,11 +20,6 @@
       },
       "tool_calls": [
         {
-          "tool": "get_review_history",
-          "args": {},
-          "result": "{\"review_comments\": [], \"my_drafts\": {}, \"last_processed_head_sha\": null}"
-        },
-        {
           "tool": "get_pr_diff",
           "args": {
             "head_sha": "b2"
@@ -32,17 +27,14 @@
           "result": "base a1 -> head b2\n--- a/app/invoices.py\n+++ b/app/invoices.py\n@@ -7,0 +8,6 @@\n    8 +\n    9 +\n   10 +def search_invoices(user_id: str, keyword: str):\n   11 +    conn = get_conn()\n   12 +    query = f\"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'\"\n   13 +    return conn.execute(query).fetchall()"
         },
         {
-          "tool": "read_source_file",
-          "args": {
-            "path": "app/invoices.py",
-            "sha": "b2"
-          },
-          "result": "   1| from app.db import get_conn\n   2| \n   3| \n   4| def list_invoices(user_id: str):\n   5|     conn = get_conn()\n   6|     cur = conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ?\", (user_id,))\n   7|     return cur.fetchall()\n   8| \n   9| \n  10| def search_invoices(user_id: str, keyword: str):\n  11|     conn = get_conn()\n  12|     query = f\"SELECT id, amount FROM invoices WHERE user_id = '{user_id}' AND memo LIKE '%{keyword}%'\"\n  13|     return conn.execute(query).fetchall()"
+          "tool": "get_review_history",
+          "args": {},
+          "result": "{\"review_comments\": [], \"my_drafts\": {}, \"last_processed_head_sha\": null}"
         },
         {
           "tool": "save_review_draft",
           "args": {
-            "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+            "summary": "search_invoices 함수의 SQL 인젝션 취약점 지적",
             "n_comments": 1
           },
           "result": "초안 d1 저장"
@@ -57,25 +49,25 @@
       ],
       "decision": {
         "action": "draft",
-        "reason": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+        "reason": "search_invoices 함수의 SQL 인젝션 취약점 지적",
         "evidence": [
-          "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
-          "read_source_file b2: app/invoices.py:12"
+          "diff: app/invoices.py:12 f-string으로 user_id, keyword를 쿼리에 직접 삽입",
+          "app/invoices.py:12 @b2"
         ],
         "draft_id": "d1",
         "draft": {
-          "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+          "summary": "search_invoices 함수의 SQL 인젝션 취약점 지적",
           "comments": [
             {
               "path": "app/invoices.py",
               "line": 12,
               "severity": "security",
-              "body": "user_id와 keyword를 f-string으로 SQL에 직접 삽입하고 있습니다. sqlite3 등 대부분의 DB 드라이버는 파라미터 바인딩을 지원하므로, `?` 플레이스홀더와 파라미터 튜플을 사용해야 SQL 인젝션을 막을 수 있습니다. 예: `conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ? AND memo LIKE ?\", (user_id, f\"%{keyword}%\"))`"
+              "body": "SQL 인젝션 취약점이 있습니다. user_id와 keyword를 f-string으로 쿼리 문자열에 직접 보간하고 있어, 입력값에 `'`나 `; DROP TABLE` 같은 값이 들어가면 임의 SQL 실행이 가능합니다. 파라미터화된 쿼리(플레이스홀더)로 바꾸세요. 예: `cursor.execute(\"SELECT ... WHERE user_id = %s AND memo LIKE %s\", (user_id, f\"%{keyword}%\"))`, `cursor.fetchall()` 형태."
             }
           ],
           "evidence": [
-            "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
-            "read_source_file b2: app/invoices.py:12"
+            "diff: app/invoices.py:12 f-string으로 user_id, keyword를 쿼리에 직접 삽입",
+            "app/invoices.py:12 @b2"
           ],
           "head_sha": "b2",
           "event_id": "evt-101"
@@ -98,18 +90,18 @@
         ],
         "drafts": {
           "d1": {
-            "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+            "summary": "search_invoices 함수의 SQL 인젝션 취약점 지적",
             "comments": [
               {
                 "path": "app/invoices.py",
                 "line": 12,
                 "severity": "security",
-                "body": "user_id와 keyword를 f-string으로 SQL에 직접 삽입하고 있습니다. sqlite3 등 대부분의 DB 드라이버는 파라미터 바인딩을 지원하므로, `?` 플레이스홀더와 파라미터 튜플을 사용해야 SQL 인젝션을 막을 수 있습니다. 예: `conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ? AND memo LIKE ?\", (user_id, f\"%{keyword}%\"))`"
+                "body": "SQL 인젝션 취약점이 있습니다. user_id와 keyword를 f-string으로 쿼리 문자열에 직접 보간하고 있어, 입력값에 `'`나 `; DROP TABLE` 같은 값이 들어가면 임의 SQL 실행이 가능합니다. 파라미터화된 쿼리(플레이스홀더)로 바꾸세요. 예: `cursor.execute(\"SELECT ... WHERE user_id = %s AND memo LIKE %s\", (user_id, f\"%{keyword}%\"))`, `cursor.fetchall()` 형태."
               }
             ],
             "evidence": [
-              "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
-              "read_source_file b2: app/invoices.py:12"
+              "diff: app/invoices.py:12 f-string으로 user_id, keyword를 쿼리에 직접 삽입",
+              "app/invoices.py:12 @b2"
             ],
             "head_sha": "b2",
             "event_id": "evt-101",
@@ -129,23 +121,23 @@
     {
       "pr": "brain/billing-api#41",
       "draft_id": "d1",
-      "summary": "인보이스 검색 API에 SQL 인젝션 취약점이 있습니다. 사용자 입력값을 파라미터화하지 않고 f-string으로 직접 쿼리에 삽입하고 있어, keyword나 user_id에 악성 문자열을 넣으면 임의의 SQL이 실행될 수 있습니다.",
+      "summary": "search_invoices 함수의 SQL 인젝션 취약점 지적",
       "comments": [
         {
           "path": "app/invoices.py",
           "line": 12,
           "severity": "security",
-          "body": "user_id와 keyword를 f-string으로 SQL에 직접 삽입하고 있습니다. sqlite3 등 대부분의 DB 드라이버는 파라미터 바인딩을 지원하므로, `?` 플레이스홀더와 파라미터 튜플을 사용해야 SQL 인젝션을 막을 수 있습니다. 예: `conn.execute(\"SELECT id, amount FROM invoices WHERE user_id = ? AND memo LIKE ?\", (user_id, f\"%{keyword}%\"))`"
+          "body": "SQL 인젝션 취약점이 있습니다. user_id와 keyword를 f-string으로 쿼리 문자열에 직접 보간하고 있어, 입력값에 `'`나 `; DROP TABLE` 같은 값이 들어가면 임의 SQL 실행이 가능합니다. 파라미터화된 쿼리(플레이스홀더)로 바꾸세요. 예: `cursor.execute(\"SELECT ... WHERE user_id = %s AND memo LIKE %s\", (user_id, f\"%{keyword}%\"))`, `cursor.fetchall()` 형태."
         }
       ],
       "evidence": [
-        "diff: app/invoices.py:12 f-string SQL query with user_id and keyword",
-        "read_source_file b2: app/invoices.py:12"
+        "diff: app/invoices.py:12 f-string으로 user_id, keyword를 쿼리에 직접 삽입",
+        "app/invoices.py:12 @b2"
       ],
       "head_sha": "b2",
       "event_id": "evt-101",
       "status": "pending"
     }
   ],
-  "finished_at": "2026-12-17T14:56:28.110172+00:00"
+  "finished_at": "2026-12-18T02:11:39.704476+00:00"
 }
