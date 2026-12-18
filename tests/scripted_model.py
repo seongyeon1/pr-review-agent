@@ -27,12 +27,15 @@ def say(text: str = "", *tool_calls: dict) -> AIMessage:
 class ScriptedChatModel(BaseChatModel):
     script: list[AIMessage]
     calls: int = 0
+    # bind_tools 호출마다 (도구 이름들, tool_choice)
+    bound: list = []
 
     @property
     def _llm_type(self) -> str:
         return "scripted"
 
-    def bind_tools(self, tools, **kwargs):  # noqa: D401
+    def bind_tools(self, tools, tool_choice=None, **kwargs):  # noqa: D401
+        self.bound.append(({getattr(t, "name", None) for t in tools}, tool_choice))
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
