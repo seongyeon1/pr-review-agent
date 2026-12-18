@@ -62,6 +62,59 @@ pr-review-agent review owner/repo#12        # 또는 PR URL
 - 토큰은 `GITHUB_TOKEN`을 쓰고, 없으면 `gh auth token`을 씁니다. `repo` 권한이 필요합니다.
 - cron이나 GitHub Action에서 같은 명령을 주기적으로 돌릴 수 있습니다. 이때는 터미널에서 승인할 수 없으니 `--decision reject`(게시 안 함)로 돌리세요.
 
+## Claude Code, Codex에서 MCP 도구로 쓰기
+
+같은 리뷰를 MCP 서버(stdio)로도 쓸 수 있습니다. 코딩 에이전트에게 "이 PR 리뷰해 줘"라고 하면 아래 도구를 부릅니다.
+
+| 도구 | 하는 일 |
+| --- | --- |
+| `review_pr(pr)` | 새 커밋이나 내 스레드의 새 답글 하나를 처리합니다. 말할 가치가 있으면 초안을 남기고, **아무것도 게시하지 않습니다.** 내 스레드의 답글과 닫기는 CLI와 같이 승인 없이 합니다. |
+| `list_review_drafts(pr)` | 게시 대기 중인 초안을 보여 줍니다. |
+| `post_review_draft(pr, draft_id)` | 승인한 초안을 PR에 게시합니다. 초안을 만든 뒤 새 커밋이 올라왔으면 게시하지 않고 `review_pr`를 다시 돌리라고 답합니다. |
+| `reject_review_draft(pr, draft_id, reason)` | 게시하지 않기로 기록합니다. 거절한 지적은 다음 리뷰에서 다시 내지 않습니다. |
+
+`pr`은 `owner/repo#12` 또는 PR URL입니다. 게시는 사람이 확인해야 하니, 호스트에서 `post_review_draft`를 항상 허용으로 두지 마세요.
+
+```bash
+pip install -e ".[mcp,upstage]"     # Anthropic 모델만 쓰면 ".[mcp]"
+```
+
+키는 호스트 설정에 적지 않고 `~/.pr-review-agent/.env`에 둘 수 있습니다. 상태 파일(`github.state.json`)과 실행 기록(`runs/`)도 이 폴더에 쌓입니다. 폴더는 `PR_AGENT_HOME`으로 바꿉니다.
+
+```bash
+mkdir -p ~/.pr-review-agent
+cat > ~/.pr-review-agent/.env <<'ENV'
+GITHUB_TOKEN=ghp_...            # 없으면 `gh auth token`
+PR_AGENT_MODEL=upstage:solar-pro-4
+UPSTAGE_API_KEY=...
+# PR_AGENT_PROFILE=/절대/경로/examples/profiles/include_style.json
+ENV
+```
+
+**Claude Code** (`claude mcp add`, 옵션은 이름 앞에)
+
+```bash
+claude mcp add --transport stdio --scope user pr-review -- "$(which pr-review-agent-mcp)"
+claude mcp list
+```
+
+키를 `.env` 대신 설정에 넣으려면 `--env GITHUB_TOKEN=... --env PR_AGENT_MODEL=...`을 `--transport` 앞에 붙입니다.
+
+**Codex** (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.pr-review]
+command = "/절대/경로/.venv/bin/pr-review-agent-mcp"
+startup_timeout_sec = 30
+tool_timeout_sec = 600          # 기본 60초로는 리뷰가 끝나기 전에 끊깁니다
+# 키를 설정에서 넘기려면
+# env_vars = ["GITHUB_TOKEN", "UPSTAGE_API_KEY"]
+# [mcp_servers.pr-review.env]
+# PR_AGENT_MODEL = "upstage:solar-pro-4"
+```
+
+CLI로는 `codex mcp add pr-review -- /절대/경로/.venv/bin/pr-review-agent-mcp`로 등록하고 `codex mcp list`로 확인합니다. 이렇게 등록하면 `tool_timeout_sec`은 위처럼 config.toml에 직접 넣어야 합니다.
+
 ## 시나리오 (핵심 실행 기록)
 
 | # | 장면 | 기대 행동 |
@@ -92,6 +145,8 @@ src/pr_review_agent/
   state.py     PR별 이전 상태 (처리한 이벤트, 초안 상태)
   source.py    PR 원문 소스 (로컬 fixture)
   github.py    실제 GitHub PR 소스 (REST + GraphQL), review 명령의 이벤트 만들기
+  review.py    PR 하나 리뷰하기, 초안 게시·거절 (CLI와 MCP 서버가 함께 씀)
+  mcp_server.py  MCP 서버 (review_pr 등 도구 4개)
   recorder.py  실행 기록
   profile.py   사용자 프로필
 tests/         API 키 없이 배선을 시험하는 스크립트형 모델 테스트

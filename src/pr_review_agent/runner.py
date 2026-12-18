@@ -18,7 +18,8 @@ from .source import FixturePRSource
 from .state import StateStore
 from .tools import DECISION_TOOLS, THREAD_TOOLS
 
-# (event, action_request) -> {"type": "approve"} | {"type": "reject" | "revise", "message": "..."}
+# (event, action_request) -> {"type": "approve" | "hold"} | {"type": "reject" | "revise", "message": "..."}
+# hold: 지금은 게시하지 않고 초안을 pending 으로 남긴다. 사람이 나중에 게시하거나 거절한다 (MCP 서버)
 DecideFn = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 
 
@@ -60,7 +61,7 @@ def _missing_step(ctx: EventContext) -> tuple[str, set[str]] | None:
         ids = ", ".join(t["id"] for t in threads)
         return (f"내 스레드 {ids} 의 파일이 바뀌었는데 아직 정리하지 않았습니다. 원문으로 고쳐졌으면 resolve_thread 로 닫고, "
                 "아직 남아 있으면 reply_to_thread 로 무엇이 남았는지 답하세요."), THREAD_TOOLS
-    if ctx.can_post(ctx.decision.get("draft_id")):
+    if ctx.can_post(ctx.decision.get("draft_id")) and ctx.decision.get("draft_id") not in ctx.held_drafts:
         return (f"초안 {ctx.decision['draft_id']} 의 게시 승인이 아직 요청되지 않았습니다. "
                 f"post_review(draft_id=\"{ctx.decision['draft_id']}\") 를 지금 호출하세요."), {"post_review"}
     return None
@@ -78,6 +79,7 @@ def process_event(
     ctx.asked_old_drafts = False
     ctx.revision_request = None
     ctx.touched_threads = set()
+    ctx.held_drafts = set()
     ctx.recorder.start_event(event)
 
     # 1) 같은 이벤트가 다시 온 경우: LLM 없이 침묵
@@ -125,6 +127,12 @@ def process_event(
                 # HITL 에는 거절로 돌려보내고, 초안은 pending 으로 둔 채 고치게 한다
                 ctx.revision_request = answer.get("message") or "초안을 고쳐 주세요."
                 decisions[-1] = {"type": "reject", "message": f"게시하지 않았습니다. 사용자의 수정 요청: {ctx.revision_request}"}
+            elif answer["type"] == "hold":
+                # 사람의 거절이 아니므로 초안은 pending 그대로 두고, 다시 게시를 요청하지 않게 한다
+                ctx.held_drafts.add(draft_id)
+                decisions[-1] = {"type": "reject", "message": (
+                    "지금은 게시하지 않습니다. 초안은 그대로 두었고 사람이 나중에 게시할지 정합니다. "
+                    "post_review 를 다시 호출하지 말고 끝내세요.")}
             elif answer["type"] == "reject":
                 ctx.state.set_draft_status(ctx.pr_key, draft_id, "rejected", answer.get("message"))
         result = agent.invoke(Command(resume={"decisions": decisions}), config)

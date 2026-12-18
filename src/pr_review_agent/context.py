@@ -28,6 +28,8 @@ class EventContext:
     revision_request: str | None = None
     # 이번 이벤트에서 답글을 달거나 닫은 내 스레드
     touched_threads: set[str] = field(default_factory=set)
+    # 사람이 지금은 게시하지 않고 나중에 정하겠다고 한 초안 (pending 으로 남긴다)
+    held_drafts: set[str] = field(default_factory=set)
 
     @property
     def pr_key(self) -> str:
