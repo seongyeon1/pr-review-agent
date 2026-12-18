@@ -16,7 +16,7 @@
 | 요건 | 구현 |
 |---|---|
 | 사용자 | `examples/profiles/*.json` 대상, 목표, 선호 한 가지(`focus`: 버그·보안만 / 스타일 포함) |
-| 입력 | PR 이벤트(push, 코멘트). `examples/scenarios/*.json` 로컬 이벤트 재생 |
+| 입력 | PR 이벤트(push, 코멘트). `examples/scenarios/*.json` 로컬 이벤트 재생, 또는 `review` 명령으로 실제 GitHub PR |
 | 판단 | `create_deep_agent` + 읽기 도구 3개(`get_pr_diff`, `read_source_file`, `get_review_history`)와 PR별 이전 상태 |
 | 결과 | 파일·라인·커밋 근거가 붙은 리뷰 초안 (`save_review_draft`). 리뷰 본문, 판정(`COMMENT`/`REQUEST_CHANGES`), 코멘트별 수정 제안(`suggestion`)을 담는다 |
 | 통제 | 개입할 이유가 없으면 `stay_silent`로 사유만 기록. 게시(`post_review`)는 `interrupt_on`으로 사람 승인 후에만 실행. 거절된 지적은 다시 내지 않고, 수정 요청을 받으면 초안을 고쳐(`revise_draft`) 다시 승인을 받음. 내가 단 스레드의 답글(`reply_to_thread`)과 닫기(`resolve_thread`)는 승인 없이 하되, 지적한 파일이 그대로면 닫지 못함 |
@@ -46,6 +46,21 @@ pr-review-agent replay-all
 모델은 `PR_AGENT_MODEL`(`provider:model` 형식)로 바꿀 수 있습니다.
 Upstage Solar는 `pip install -e ".[dev,upstage]"` 후 `PR_AGENT_MODEL=upstage:solar-pro-4`와 `UPSTAGE_API_KEY`를 설정합니다.
 
+## 실제 GitHub PR에서 쓰기
+
+```bash
+pr-review-agent review owner/repo#12        # 또는 PR URL
+```
+
+- 한 번 실행하면 마지막 실행 이후 새로 생긴 것 하나를 처리합니다. 새 커밋이 먼저고, 없으면 내 스레드에 달린 새 답글입니다.
+- 게시 전에 터미널에서 승인을 묻습니다(`y` 게시, `r` 수정 요청, `N` 거절).
+- 승인된 리뷰는 판정(`COMMENT`/`REQUEST_CHANGES`)과 함께 파일·라인 코멘트로 올라가고, `suggestion`은 GitHub 수정 제안 블록이 됩니다.
+- 줄이 diff 밖이거나 자기 PR에 `REQUEST_CHANGES`를 걸면 GitHub가 422로 거부합니다. 그때는 판정을 `COMMENT`로 바꾸고 코멘트를 본문으로 옮겨 다시 올립니다.
+- 에이전트가 쓴 코멘트에는 `<!-- pr-review-agent -->` 표식이 숨어 있습니다. 표식이 있는 스레드만 승인 없이 답글을 달거나 닫으므로, 같은 계정으로 사람이 직접 단 코멘트는 건드리지 않습니다.
+- PR별 상태는 `runs/github.state.json`에, 실행 기록은 `runs/github/`에 남습니다. 둘 다 git에 올라가지 않습니다.
+- 토큰은 `GITHUB_TOKEN`을 쓰고, 없으면 `gh auth token`을 씁니다. `repo` 권한이 필요합니다.
+- cron이나 GitHub Action에서 같은 명령을 주기적으로 돌릴 수 있습니다. 이때는 터미널에서 승인할 수 없으니 `--decision reject`(게시 안 함)로 돌리세요.
+
 ## 시나리오 (핵심 실행 기록)
 
 | # | 장면 | 기대 행동 |
@@ -72,7 +87,8 @@ src/pr_review_agent/
   runner.py    이벤트 재생, 승인 처리, 기록
   gate.py      중복 이벤트만 걸러내는 값싼 확인
   state.py     PR별 이전 상태 (처리한 이벤트, 초안 상태)
-  source.py    PR 원문 소스 (지금은 로컬 fixture, GitHub로 교체 가능)
+  source.py    PR 원문 소스 (로컬 fixture)
+  github.py    실제 GitHub PR 소스 (REST + GraphQL), review 명령의 이벤트 만들기
   recorder.py  실행 기록
   profile.py   사용자 프로필
 tests/         API 키 없이 배선을 시험하는 스크립트형 모델 테스트
@@ -89,5 +105,7 @@ pytest
 
 ## 알려진 한계
 
-- 지금은 로컬 이벤트 재생만 지원합니다. GitHub webhook과 실제 코멘트 게시는 `source.py`를 바꿔 끼워 연결할 예정입니다.
+- 실제 GitHub는 `review` 명령으로 직접 돌릴 때만 반영됩니다. webhook으로 이벤트를 바로 받지는 않습니다.
+- `review`는 한 번에 이벤트 하나만 처리합니다. 답글이 여러 개 쌓였으면 여러 번 돌려야 합니다.
+- 스레드는 PR당 100개, 스레드당 코멘트 50개까지만 읽습니다.
 - 이전 상태는 메모리와 JSON에만 둡니다.
