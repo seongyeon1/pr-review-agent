@@ -61,20 +61,24 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="pr-review-agent")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--decision", choices=["scenario", "ask", "approve", "reject"], default="scenario",
-                        help="게시 승인 요청에 답하는 방법 (기본: 시나리오에 적힌 결정 재생)")
-    common.add_argument("--profile", help="사용자 프로필 JSON 경로 (개인화 시연)")
-    common.add_argument("--out", default="runs", help="실행 기록을 쓸 폴더")
-    common.add_argument("--model", help="provider:model (기본: PR_AGENT_MODEL 또는 anthropic 기본값)")
+    def common() -> argparse.ArgumentParser:
+        # 서브커맨드마다 새로 만든다. parents 로 같은 parser 를 나눠 쓰면 옵션 객체도 공유돼,
+        # review 의 set_defaults 가 replay 기본값까지 바꾼다.
+        c = argparse.ArgumentParser(add_help=False)
+        c.add_argument("--decision", choices=["scenario", "ask", "approve", "reject"], default="scenario",
+                       help="게시 승인 요청에 답하는 방법 (기본: 시나리오에 적힌 결정 재생)")
+        c.add_argument("--profile", help="사용자 프로필 JSON 경로 (개인화 시연)")
+        c.add_argument("--out", default="runs", help="실행 기록을 쓸 폴더")
+        c.add_argument("--model", help="provider:model (기본: PR_AGENT_MODEL 또는 anthropic 기본값)")
+        return c
 
-    p1 = sub.add_parser("replay", parents=[common], help="시나리오 하나 재생")
+    p1 = sub.add_parser("replay", parents=[common()], help="시나리오 하나 재생")
     p1.add_argument("scenario")
 
-    p2 = sub.add_parser("replay-all", parents=[common], help="examples/scenarios 전체 재생")
+    p2 = sub.add_parser("replay-all", parents=[common()], help="examples/scenarios 전체 재생")
     p2.add_argument("--dir", default="examples/scenarios")
 
-    p3 = sub.add_parser("review", parents=[common], help="실제 GitHub PR 하나를 확인 (새 커밋 또는 내 스레드의 새 답글)")
+    p3 = sub.add_parser("review", parents=[common()], help="실제 GitHub PR 하나를 확인 (새 커밋 또는 내 스레드의 새 답글)")
     p3.add_argument("pr", help="owner/repo#번호 또는 PR URL")
     p3.add_argument("--state", default="runs/github.state.json", help="PR별 이전 상태를 저장할 파일")
     p3.set_defaults(decision="ask", out="runs/github")
