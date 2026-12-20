@@ -81,6 +81,39 @@ pr-review-agent review owner/repo#12        # 또는 PR URL
 
 `runs/`에 올린 실행 기록 11건(06은 두 프로필)은 Upstage Solar로 재생한 결과이고, 모두 위 기대 행동과 같게 나왔습니다.
 
+## Deep Agents가 수행하는 단계
+
+이벤트 하나는 `runner.process_event`에서 아래 순서로 처리됩니다.
+
+1. **중복 확인 (LLM 호출 없음).** `gate.duplicate_reason`이 이미 처리한 이벤트 id이거나 이미 본 head 커밋이면
+   바로 침묵으로 기록하고 끝냅니다. 시나리오 07이 이 경우이며, 기록의 `tool_calls`가 비어 있습니다.
+2. **원문과 이전 상태 읽기.** `create_deep_agent`로 만든 에이전트가 읽기 도구로 근거를 모읍니다.
+   `get_review_history`(이전 코멘트와 해결 여부, 내 초안 상태), `get_pr_diff`(이번 push의 변경),
+   필요하면 `read_source_file`(해당 커밋의 파일 원문).
+3. **결정 하나.** 이벤트마다 결정 도구 중 정확히 하나를 호출합니다.
+   - `stay_silent`: 개입할 이유가 없으면 사유와 근거만 기록
+   - `save_review_draft`: 선호에 맞는 새 문제면 파일·라인·커밋 근거가 붙은 초안 저장
+   - `retract_draft`: 전에 만든 초안이 새 push로 맞지 않게 되면 거둠
+4. **내 스레드 정리 (승인 없음).** 내가 단 open 스레드의 파일이 바뀌었으면 원문으로 확인해 `resolve_thread`로 닫거나
+   `reply_to_thread`로 남은 문제를 답합니다. 작성자가 고쳤다고만 하면 닫지 않습니다.
+5. **게시 승인.** `post_review`는 `interrupt_on`으로 멈추고 사람의 결정(`y` 게시, `r` 수정 요청, `N` 거절)을 기다립니다.
+   거절하면 초안이 `rejected`가 되어 다음 이벤트에서 같은 지적을 내지 않고, 수정 요청이면 `revise_draft`로 고친 뒤 다시 승인을 받습니다.
+6. **빠뜨린 단계 다시 요청.** 모델이 결정 도구나 승인 요청 없이 말로만 끝내면, runner가 빠진 도구만 쓸 수 있게 묶어
+   최대 2번 다시 요청합니다(`_missing_step`, `force_tools` 미들웨어).
+7. **기록.** 입력, 도구 호출과 결과, 결정과 근거, 사람의 결정을 `runs/<시나리오>.json`에 남기고 이벤트를 처리 완료로 표시합니다.
+
+예: 시나리오 01은 `get_review_history` → `get_pr_diff` → `save_review_draft` → `post_review`(승인) 순서였고,
+시나리오 06은 같은 push를 버그·보안 프로필에서는 `read_source_file` → `stay_silent`로, 스타일 포함 프로필에서는 초안으로 끝냈습니다.
+
+## 기존 자산과 새로 구현한 범위
+
+| 구분 | 내용 |
+|---|---|
+| 가져다 쓴 것 | `deepagents`의 `create_deep_agent`(에이전트 루프, `interrupt_on` 승인), LangChain 도구·모델 연동(`langchain-anthropic`, `langchain-upstage`, `langchain-openai`)과 `wrap_model_call` 미들웨어, LangGraph `InMemorySaver`·`Command(resume=...)`, GitHub REST·GraphQL API, LangSmith trace |
+| 이번에 만든 것 | 시스템 프롬프트와 도구 10개(`tools.py`: 읽기 3, 결정 3, 스레드 2, 수정 1, 게시 1), 중복 게이트(`gate.py`), PR별 상태와 초안 상태 관리(`state.py`), 이벤트 처리·승인·재요청 루프(`runner.py`), 실행 기록(`recorder.py`), 사용자 프로필(`profile.py`), 로컬 fixture 소스(`source.py`)와 실제 GitHub PR 소스·리뷰 게시(`github.py`), CLI(`cli.py`), 시나리오 10개(`scripts/make_scenarios.py`)와 스크립트형 모델 테스트(`tests/`) |
+
+외부 패키지는 `pyproject.toml`의 의존성이 전부입니다. GitHub 호출은 표준 라이브러리(`urllib`)로 직접 합니다.
+
 ## 구조
 
 ```
